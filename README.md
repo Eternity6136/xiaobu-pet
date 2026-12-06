@@ -120,7 +120,7 @@ python tools/preview.py                     # 重新生成 docs/preview.png
 python tools/bench.py                       # 跑分：每帧耗时 + 内存
 ```
 
-当前实测（2880×1800，缩放 1.25x）：静止 1.3 ms/帧、行走 1.3 ms/帧、内存约 36 MB。
+当前实测（2880×1800，缩放 1.25x）：静止 1.3 ms/帧、行走 1.3 ms/帧；内存空闲约 35 MB，缓存热起来约 55 MB。
 静止时帧率降到 25 fps，动起来才 40 fps —— 桌面挂件不该抢 CPU。
 
 ### 打一个 exe

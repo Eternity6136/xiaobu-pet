@@ -266,7 +266,7 @@ def draw_cat(state="idle", t=0.0, eye=(0.0, 0.0), blink=0.0, tail=0.0,
 class CatSprite:
     """带 LRU 缓存的精灵渲染器：同一个姿势只画一次。"""
 
-    MAX = 120
+    MAX = 80
 
     def __init__(self):
         self.cache = OrderedDict()
