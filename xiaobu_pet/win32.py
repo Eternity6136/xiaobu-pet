@@ -20,7 +20,18 @@ shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 WM_DESTROY, WM_PAINT, WM_TIMER, WM_NULL = 0x0002, 0x000F, 0x0113, 0x0000
 WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP = 0x0200, 0x0201, 0x0202
 WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_MOUSEWHEEL = 0x0203, 0x0205, 0x020A
-WM_CLOSE = 0x0010
+WM_CLOSE, WM_HOTKEY = 0x0010, 0x0312
+
+# ---- 全局热键
+MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN = 0x0001, 0x0002, 0x0004, 0x0008
+MOD_NOREPEAT = 0x4000
+
+_VK_NAMES = {
+    "space": 0x20, "tab": 0x09, "enter": 0x0D, "esc": 0x1B, "escape": 0x1B,
+    "insert": 0x2D, "delete": 0x2E, "home": 0x24, "end": 0x23,
+    "pageup": 0x21, "pagedown": 0x22, "left": 0x25, "up": 0x26,
+    "right": 0x27, "down": 0x28, "`": 0xC0, "-": 0xBD, "=": 0xBB,
+}
 WM_APP = 0x8000
 WM_TRAY = WM_APP + 1
 
@@ -132,6 +143,8 @@ def _declare():
     user32.LoadIconW.restype = c_void_p
     user32.LoadIconW.argtypes = [wt.HINSTANCE, c_void_p]
     user32.LoadImageW.argtypes = [wt.HINSTANCE, wt.LPCWSTR, wt.UINT, c_int, c_int, wt.UINT]
+    user32.RegisterHotKey.argtypes = [wt.HWND, c_int, wt.UINT, wt.UINT]
+    user32.UnregisterHotKey.argtypes = [wt.HWND, c_int]
     user32.FindWindowW.restype = wt.HWND
     user32.FindWindowW.argtypes = [wt.LPCWSTR, wt.LPCWSTR]
     user32.ValidateRect.argtypes = [wt.HWND, c_void_p]
@@ -398,6 +411,49 @@ class TrayIcon:
         nid = self._data()
         shell32.Shell_NotifyIconW(NIM_DELETE, byref(nid))
         self._added = False
+
+
+# ---------------------------------------------------------------- 热键
+def parse_hotkey(spec):
+    """把 "Ctrl+Alt+P" 解析成 (mods, vk)；必须带修饰键，避免抢占普通按键。"""
+    if not spec:
+        return None
+    mods, vk = 0, None
+    for part in str(spec).replace(" ", "").split("+"):
+        p = part.lower()
+        if p in ("ctrl", "control", "ctl"):
+            mods |= MOD_CONTROL
+        elif p == "alt":
+            mods |= MOD_ALT
+        elif p == "shift":
+            mods |= MOD_SHIFT
+        elif p in ("win", "meta", "super", "cmd"):
+            mods |= MOD_WIN
+        elif len(p) == 1 and (p.isalpha() or p.isdigit()):
+            vk = ord(p.upper())
+        elif p.startswith("f") and p[1:].isdigit() and 1 <= int(p[1:]) <= 24:
+            vk = 0x70 + int(p[1:]) - 1
+        elif p in _VK_NAMES:
+            vk = _VK_NAMES[p]
+        else:
+            return None
+    if vk is None or mods == 0:
+        return None
+    return (mods | MOD_NOREPEAT, vk)
+
+
+def register_hotkey(hwnd, hid, spec):
+    parsed = parse_hotkey(spec)
+    if parsed is None:
+        return False
+    return bool(user32.RegisterHotKey(hwnd, hid, parsed[0], parsed[1]))
+
+
+def unregister_hotkey(hwnd, hid):
+    try:
+        user32.UnregisterHotKey(hwnd, hid)
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------- 开机自启

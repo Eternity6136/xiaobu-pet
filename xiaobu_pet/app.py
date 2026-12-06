@@ -23,6 +23,9 @@ CMD_PAT, CMD_FOLLOW, CMD_SLEEP, CMD_WATER = 100, 101, 102, 103
 CMD_MOVE, CMD_SMALLER, CMD_BIGGER, CMD_THEME = 104, 105, 106, 107
 CMD_THROUGH, CMD_AUTOSTART, CMD_QUIT, CMD_TOGGLE = 108, 109, 110, 111
 
+# 热键 id
+HK_TOGGLE, HK_QUIT = 1, 2
+
 THEME_ORDER = ["cream", "orange", "black", "gray"]
 
 
@@ -47,6 +50,7 @@ class PetApp:
         self.selftest_at = None
         self._hidden = False
         self._shown = False
+        self._last_toggle = 0.0
         self._menu_pending = None
         self._dragging = False
         self._drag_off = (0, 0)
@@ -69,15 +73,52 @@ class PetApp:
         self.win = win32.LayeredWindow("小布猫", self.CW, self.CH,
                                        *self._win_pos(), on_message=self._on_message,
                                        class_name="XiaoBuPetWnd")
-        self.tray = win32.TrayIcon(self.win.hwnd, self._icon_path(), "小布猫 · 右键看菜单")
+        self.tray = win32.TrayIcon(self.win.hwnd, self._icon_path(), "小布猫")
         if cfg.get("tray", True):
             self.tray.add()
         self.win.start_timer(32)
+        self._setup_hotkeys()
+        self._update_tip()
         self._sync_click_through()
         if selftest:
             self.selftest_at = time.perf_counter() + 2.2
 
     # ------------------------------------------------------------ 基础
+    # ------------------------------------------------------------ 快捷键
+    def _setup_hotkeys(self):
+        hk = self.cfg.get("hotkeys") or {}
+        self.hotkey_toggle = hk.get("toggle") or ""
+        self.hotkey_quit = hk.get("quit") or ""
+        self.hk_ok = {
+            "toggle": bool(self.hotkey_toggle) and
+            win32.register_hotkey(self.win.hwnd, HK_TOGGLE, self.hotkey_toggle),
+            "quit": bool(self.hotkey_quit) and
+            win32.register_hotkey(self.win.hwnd, HK_QUIT, self.hotkey_quit),
+        }
+        if self.hotkey_toggle and not self.hk_ok["toggle"]:
+            self.brain.say("%s 被别的程序占了，改用托盘图标开关。" % self.hotkey_toggle)
+            self.log("hotkey busy: %s" % self.hotkey_toggle)
+
+    def _on_hotkey(self, hid):
+        if hid == HK_TOGGLE:
+            self.toggle_visible()
+        elif hid == HK_QUIT:
+            self.shutdown()
+
+    def _hk_hint(self, spec):
+        return "    " + spec if spec else ""
+
+    def _toggle_label(self):
+        return ("显示小猫" if self._hidden else "隐藏小猫") + self._hk_hint(self.hotkey_toggle)
+
+    def _update_tip(self):
+        if self._hidden:
+            self.tray.set_tip("小布猫（已隐藏）· %s 召回" % (self.hotkey_toggle or "托盘"))
+        elif self._is_through():
+            self.tray.set_tip("小布猫（已穿透）· %s 开关" % (self.hotkey_toggle or "托盘"))
+        else:
+            self.tray.set_tip("小布猫 · %s 开关 · 右键菜单" % (self.hotkey_toggle or "点图标"))
+
     def _auto_scale(self, v):
         if v:
             return max(0.6, min(1.6, float(v)))
@@ -135,8 +176,13 @@ class PetApp:
             self.set_scale(self.scale + (0.1 if d > 0 else -0.1))
             return True
         if msg == win32.WM_TRAY:
-            if lp in (WM_RBUTTONUP, WM_LBUTTONUP, WM_LBUTTONDBLCLK):
+            if lp == WM_RBUTTONUP:
                 self._menu_pending = "tray"
+            elif lp in (WM_LBUTTONUP, WM_LBUTTONDBLCLK):
+                self.toggle_visible()          # 点一下图标就开关，不用进菜单
+            return True
+        if msg == win32.WM_HOTKEY:
+            self._on_hotkey(int(wp))
             return True
         if msg == WM_CLOSE:
             self.shutdown()
@@ -193,13 +239,13 @@ class PetApp:
             ("鼠标穿透（只能从托盘恢复）", CMD_THROUGH, self._is_through(), True),
             ("开机自启", CMD_AUTOSTART, win32.get_autostart(), True),
             None,
-            ("退出", CMD_QUIT, False, True),
+            ("退出" + self._hk_hint(self.hotkey_quit), CMD_QUIT, False, True),
         ]
 
     def _tray_menu_items(self):
         br = self.brain
         return [
-            ("隐藏小猫" if not self._hidden else "显示小猫", CMD_TOGGLE, False, True),
+            (self._toggle_label(), CMD_TOGGLE, False, True),
             None,
             ("跟着鼠标走", CMD_FOLLOW, br.following, True),
             ("去睡觉" if br.mode != "sleep" else "叫醒它", CMD_SLEEP, False, True),
@@ -207,7 +253,7 @@ class PetApp:
             ("鼠标穿透", CMD_THROUGH, self._is_through(), True),
             ("开机自启", CMD_AUTOSTART, win32.get_autostart(), True),
             None,
-            ("退出", CMD_QUIT, False, True),
+            ("退出" + self._hk_hint(self.hotkey_quit), CMD_QUIT, False, True),
         ]
 
     def _is_through(self):
@@ -261,18 +307,19 @@ class PetApp:
     def _set_through(self, on):
         self.win.set_click_through(on)
         self.cfg["click_through"] = on
-        if on:
-            self.tray.set_tip("小布猫（已穿透，从这里恢复）")
-            if not self.tray._added:
-                self.tray.add()
-        else:
-            self.tray.set_tip("小布猫 · 右键看菜单")
+        if on and not self.tray._added:
+            self.tray.add()
+        self._update_tip()
 
     def _sync_click_through(self):
         if self.cfg.get("click_through"):
             self._set_through(True)
 
     def toggle_visible(self):
+        now = time.time()
+        if now - self._last_toggle < 0.3:      # 防止托盘图标被连点两下又切回去
+            return
+        self._last_toggle = now
         self._hidden = not self._hidden
         if self._hidden:
             self.win.show(False)
@@ -280,6 +327,7 @@ class PetApp:
         else:
             self.win.show(True)
             self.win.start_timer(self._timer_ms)
+        self._update_tip()
 
     def set_scale(self, v):
         self.scale = max(0.6, min(1.6, round(v, 2)))
@@ -491,6 +539,9 @@ class PetApp:
 
     # ------------------------------------------------------------ 生命周期
     def shutdown(self):
+        if self.win.hwnd:
+            for hid in (HK_TOGGLE, HK_QUIT):
+                win32.unregister_hotkey(self.win.hwnd, hid)
         try:
             self.tray.remove()
         except Exception:
