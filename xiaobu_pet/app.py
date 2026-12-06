@@ -1,0 +1,526 @@
+# -*- coding: utf-8 -*-
+"""窗口 + 渲染 + 交互的粘合层。行为逻辑都在 brain.py 里。"""
+from __future__ import annotations
+
+import ctypes.wintypes as wt
+import math
+import os
+import time
+import traceback
+
+from PIL import Image, ImageGrab
+
+from . import art, config, win32
+from .brain import Bounds, Brain
+
+WM_DESTROY, WM_PAINT, WM_TIMER = 0x0002, 0x000F, 0x0113
+WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP = 0x0200, 0x0201, 0x0202
+WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_MOUSEWHEEL = 0x0203, 0x0205, 0x020A
+WM_CLOSE = 0x0010
+
+# 菜单命令（宠物菜单与托盘菜单共用）
+CMD_PAT, CMD_FOLLOW, CMD_SLEEP, CMD_WATER = 100, 101, 102, 103
+CMD_MOVE, CMD_SMALLER, CMD_BIGGER, CMD_THEME = 104, 105, 106, 107
+CMD_THROUGH, CMD_AUTOSTART, CMD_QUIT, CMD_TOGGLE = 108, 109, 110, 111
+
+THEME_ORDER = ["cream", "orange", "black", "gray"]
+
+
+class PetApp:
+    CW, CH = 400, 460          # 画布尺寸
+    ANCHOR = (200, 420)        # 猫的落脚点在画布中的位置
+    HEAD_UP = 88               # 头心相对落脚点的高度（scale=1）
+
+    def __init__(self, cfg, cfg_path=None, scale=0.0, selftest=False):
+        win32.set_dpi_awareness()
+        self.cfg = cfg
+        self.cfg_path = cfg_path
+        self.theme = cfg.get("theme", "cream")
+        self.scale = self._auto_scale(scale or cfg.get("scale") or 0)
+        self.cat = art.CatSprite()
+        self.heart_img = art.make_heart(20)
+        self.zzz_img = art.make_zzz(20)
+        self.bubble_cache = {}
+        self._scaled_cache = {}
+        self.hearts = []           # [x, y, age]（画布坐标）
+        self.zzz = []
+        self.selftest_at = None
+        self._hidden = False
+        self._shown = False
+        self._menu_pending = None
+        self._dragging = False
+        self._drag_off = (0, 0)
+        self._drag_moved = 0
+        self._hover_since = None
+        self._last_bounds_check = 0.0
+        self._bbox = (0, 0, self.CW, self.CH)
+        self._canvas = Image.new("RGBA", (self.CW, self.CH), (0, 0, 0, 0))
+        self._timer_ms = 32
+        self.last_tick = None
+        self.log_path = os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), "pet.log")
+
+        wa = win32.work_area()
+        self.bounds = Bounds(*wa)
+        start = (wa[2] - 240, wa[3] - 26)
+        self.brain = Brain(cfg, self.bounds, start, now=time.time())
+        self.brain.greet()
+
+        self.win = win32.LayeredWindow("小布猫", self.CW, self.CH,
+                                       *self._win_pos(), on_message=self._on_message,
+                                       class_name="XiaoBuPetWnd")
+        self.tray = win32.TrayIcon(self.win.hwnd, self._icon_path(), "小布猫 · 右键看菜单")
+        if cfg.get("tray", True):
+            self.tray.add()
+        self.win.start_timer(32)
+        self._sync_click_through()
+        if selftest:
+            self.selftest_at = time.perf_counter() + 2.2
+
+    # ------------------------------------------------------------ 基础
+    def _auto_scale(self, v):
+        if v:
+            return max(0.6, min(1.6, float(v)))
+        return 1.25 if win32.user32.GetSystemMetrics(0) >= 2560 else 1.0
+
+    def _icon_path(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        path = os.path.join(root, "assets", "icon.ico")
+        if not os.path.exists(path):
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                art.make_icon(path, self.theme)
+            except Exception:
+                return None
+        return path
+
+    def _win_pos(self):
+        b = self.brain
+        return int(b.ax - self.ANCHOR[0]), int(b.ay - self.ANCHOR[1])
+
+    def log(self, msg):
+        try:
+            with open(self.log_path, "a", encoding="utf-8") as f:
+                f.write(time.strftime("[%H:%M:%S] ") + msg + "\n")
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------ 消息
+    def _on_message(self, hwnd, msg, wp, lp):
+        if msg == WM_TIMER:
+            self.tick()
+            return True
+        if msg == WM_PAINT:
+            win32.user32.ValidateRect(hwnd, None)
+            return True
+        if msg == WM_LBUTTONDOWN:
+            self._drag_start()
+            return True
+        if msg == WM_MOUSEMOVE:
+            if self._dragging:
+                self._drag_move()
+            return True
+        if msg == WM_LBUTTONUP:
+            self._drag_end()
+            return True
+        if msg == WM_LBUTTONDBLCLK:
+            self.brain.on_double_click(time.time())
+            return True
+        if msg == WM_RBUTTONUP:
+            self._menu_pending = "pet"
+            return True
+        if msg == WM_MOUSEWHEEL:
+            d = (wp >> 16) & 0xFFFF
+            d = d - 0x10000 if d > 0x7FFF else d
+            self.set_scale(self.scale + (0.1 if d > 0 else -0.1))
+            return True
+        if msg == win32.WM_TRAY:
+            if lp in (WM_RBUTTONUP, WM_LBUTTONUP, WM_LBUTTONDBLCLK):
+                self._menu_pending = "tray"
+            return True
+        if msg == WM_CLOSE:
+            self.shutdown()
+            return True
+        if msg == WM_DESTROY:
+            win32.user32.KillTimer(hwnd, 1)
+            win32.user32.PostQuitMessage(0)
+            return True
+        return False
+
+    # ------------------------------------------------------------ 拖拽
+    def _drag_start(self):
+        x, y = self._win_pos()
+        cx, cy = win32.cursor_pos()
+        self._drag_off = (cx - x, cy - y)
+        self._drag_moved = 0
+        self._dragging = True
+        win32.user32.SetCapture(self.win.hwnd)
+        self.brain.begin_drag(time.time())
+
+    def _drag_move(self):
+        cx, cy = win32.cursor_pos()
+        nx, ny = cx - self._drag_off[0], cy - self._drag_off[1]
+        px, py = self._win_pos()
+        self._drag_moved += abs(nx - px) + abs(ny - py)
+        self.brain.drag_to(nx + self.ANCHOR[0], ny + self.ANCHOR[1])
+
+    def _drag_end(self):
+        win32.user32.ReleaseCapture()
+        if not self._dragging:
+            return
+        self._dragging = False
+        now = time.time()
+        if self._drag_moved < 8:
+            self.brain.on_click(now)
+        else:
+            self.brain.end_drag(now)
+            self._check_bounds(force=True)
+
+    # ------------------------------------------------------------ 菜单
+    def _pet_menu_items(self):
+        br = self.brain
+        return [
+            ("摸摸头", CMD_PAT, False, True),
+            ("跟着鼠标走", CMD_FOLLOW, br.following, True),
+            ("去睡觉" if br.mode != "sleep" else "叫醒它", CMD_SLEEP, False, True),
+            ("提醒我喝水", CMD_WATER, br.remind_on, True),
+            None,
+            ("换个地方待着", CMD_MOVE, False, True),
+            ("小一点", CMD_SMALLER, False, self.scale > 0.62),
+            ("大一点", CMD_BIGGER, False, self.scale < 1.58),
+            ("换个毛色", CMD_THEME, False, True),
+            None,
+            ("鼠标穿透（只能从托盘恢复）", CMD_THROUGH, self._is_through(), True),
+            ("开机自启", CMD_AUTOSTART, win32.get_autostart(), True),
+            None,
+            ("退出", CMD_QUIT, False, True),
+        ]
+
+    def _tray_menu_items(self):
+        br = self.brain
+        return [
+            ("隐藏小猫" if not self._hidden else "显示小猫", CMD_TOGGLE, False, True),
+            None,
+            ("跟着鼠标走", CMD_FOLLOW, br.following, True),
+            ("去睡觉" if br.mode != "sleep" else "叫醒它", CMD_SLEEP, False, True),
+            ("提醒我喝水", CMD_WATER, br.remind_on, True),
+            ("鼠标穿透", CMD_THROUGH, self._is_through(), True),
+            ("开机自启", CMD_AUTOSTART, win32.get_autostart(), True),
+            None,
+            ("退出", CMD_QUIT, False, True),
+        ]
+
+    def _is_through(self):
+        ex = win32.user32.GetWindowLongPtrW(self.win.hwnd, win32.GWL_EXSTYLE)
+        return bool(ex & win32.WS_EX_TRANSPARENT)
+
+    def _show_menu(self, kind):
+        x, y = win32.cursor_pos()
+        items = self._pet_menu_items() if kind == "pet" else self._tray_menu_items()
+        rows = [it if it else (None, 0, False, True) for it in items]
+        cmd = win32.popup_menu(self.win.hwnd, rows, x, y)
+        if cmd:
+            self._handle_command(cmd)
+
+    def _handle_command(self, cmd):
+        now = time.time()
+        br = self.brain
+        if cmd == CMD_PAT:
+            br.on_click(now)
+        elif cmd == CMD_FOLLOW:
+            br.toggle_follow(now)
+        elif cmd == CMD_SLEEP:
+            br.sleep_now(now)
+        elif cmd == CMD_WATER:
+            br.remind_on = not br.remind_on
+            br.next_remind = now + (self.cfg.get("water_reminder_minutes") or 45) * 60
+            br.say("每 %d 分钟提醒你喝水。" % self.cfg.get("water_reminder_minutes", 45)
+                   if br.remind_on else "那就不提醒了。", now)
+        elif cmd == CMD_MOVE:
+            br.move_somewhere(now)
+            self._check_bounds(force=True)
+        elif cmd in (CMD_SMALLER, CMD_BIGGER):
+            self.set_scale(self.scale + (0.1 if cmd == CMD_BIGGER else -0.1))
+        elif cmd == CMD_THEME:
+            i = THEME_ORDER.index(self.theme) if self.theme in THEME_ORDER else 0
+            self.theme = THEME_ORDER[(i + 1) % len(THEME_ORDER)]
+            self.cfg["theme"] = self.theme
+            self.bubble_cache.clear()
+            self._scaled_cache.clear()
+            br.say("换身新毛。", now)
+        elif cmd == CMD_THROUGH:
+            self._set_through(not self._is_through())
+        elif cmd == CMD_AUTOSTART:
+            ok = win32.set_autostart(not win32.get_autostart())
+            br.say("开机我自己出来。" if ok and win32.get_autostart() else "不自启了。", now)
+        elif cmd == CMD_TOGGLE:
+            self.toggle_visible()
+        elif cmd == CMD_QUIT:
+            self.shutdown()
+
+    def _set_through(self, on):
+        self.win.set_click_through(on)
+        self.cfg["click_through"] = on
+        if on:
+            self.tray.set_tip("小布猫（已穿透，从这里恢复）")
+            if not self.tray._added:
+                self.tray.add()
+        else:
+            self.tray.set_tip("小布猫 · 右键看菜单")
+
+    def _sync_click_through(self):
+        if self.cfg.get("click_through"):
+            self._set_through(True)
+
+    def toggle_visible(self):
+        self._hidden = not self._hidden
+        if self._hidden:
+            self.win.show(False)
+            self.win.stop_timer()
+        else:
+            self.win.show(True)
+            self.win.start_timer(self._timer_ms)
+
+    def set_scale(self, v):
+        self.scale = max(0.6, min(1.6, round(v, 2)))
+        self.cfg["scale"] = self.scale
+
+    # ------------------------------------------------------------ 每帧
+    def tick(self):
+        t = time.perf_counter()
+        dt = 0.032 if self.last_tick is None else min(0.06, t - self.last_tick)
+        self.last_tick = t
+        now = time.time()
+
+        if self.selftest_at and t > self.selftest_at:
+            self._finish_selftest()
+            return
+
+        want = 25 if self.brain.mode in ("walk", "happy", "drag") else 40
+        if want != self._timer_ms:
+            self._timer_ms = want
+            self.win.start_timer(want)
+
+        try:
+            cursor = win32.cursor_pos()
+            if now - self._last_bounds_check > 1.0:
+                self._last_bounds_check = now
+                self._check_bounds()
+            self.brain.tick(now, cursor, dt)
+            self._drain_events()
+            self._check_hover(now, cursor)
+            self._render(t, dt, now)
+        except Exception:
+            self.log(traceback.format_exc())
+
+        if self._menu_pending:
+            kind, self._menu_pending = self._menu_pending, None
+            self._show_menu(kind)
+
+    def _check_bounds(self, force=False):
+        """跟着窗口走：拖到第二块屏幕后，闲逛范围也跟着换。"""
+        wa = win32.work_area(self.win.hwnd)
+        if force or wa != (self.bounds.left, self.bounds.top,
+                           self.bounds.right, self.bounds.bottom):
+            self.bounds = Bounds(*wa)
+            self.brain.set_bounds(self.bounds)
+
+    def _drain_events(self):
+        y_off = self.ANCHOR[1] - art.FEET * self.scale
+        for kind, n in self.brain.events:
+            if kind == "hearts":
+                for _ in range(n):
+                    self.hearts.append([self.ANCHOR[0] + self.brain.rng.uniform(-34, 34),
+                                        y_off + self.brain.rng.uniform(6, 26), 0.0])
+            elif kind == "zzz":
+                self.zzz.append([self.ANCHOR[0] + 34 * self.scale,
+                                 self.ANCHOR[1] - 128 * self.scale, 0.0])
+        self.brain.events.clear()
+
+    def _check_hover(self, now, cursor):
+        """鼠标在头顶停住 = 被摸头。"""
+        hx = self.brain.ax
+        hy = self.brain.ay - self.HEAD_UP * self.scale
+        inside = ((cursor[0] - hx) ** 2 + (cursor[1] - hy) ** 2) < (58 * self.scale) ** 2
+        if not inside:
+            self._hover_since = None
+            return
+        if self._hover_since is None:
+            self._hover_since = now
+        elif now - self._hover_since > 1.0:
+            if self.brain.try_pat(now):
+                self._hover_since = now + 8
+
+    # ------------------------------------------------------------ 画面
+    def _bubble_img(self, text):
+        fs = max(15, int(round(13 * self.scale)) + 3)
+        key = (text, fs)
+        img = self.bubble_cache.get(key)
+        if img is None:
+            img = art.make_bubble(text, fs=fs, theme=self.theme)
+            if len(self.bubble_cache) > 60:
+                self.bubble_cache.clear()
+            self.bubble_cache[key] = img
+        return img
+
+    def _scaled(self, sprite, s):
+        size = (int(sprite.width * s), int(sprite.height * s))
+        key = id(sprite)
+        hit = self._scaled_cache.get(key)
+        if hit is not None and hit[0] is sprite and hit[1].size == size:
+            return hit[1]
+        if len(self._scaled_cache) > 32:
+            self._scaled_cache.clear()
+        out = sprite.resize(size, Image.LANCZOS)
+        self._scaled_cache[key] = (sprite, out)
+        return out
+
+    def _render(self, t, dt, now):
+        br = self.brain
+        s = self.scale
+        x_off = int(self.ANCHOR[0] - art.CX * s)
+        y_off = int(self.ANCHOR[1] - art.FEET * s)
+
+        mx, my = br.last_cursor or (br.ax, br.ay - 120 * s)
+        look = (max(-1.0, min(1.0, (mx - br.ax) / 260.0)),
+                max(-1.0, min(1.0, (my - (br.ay - 120 * s)) / 260.0)))
+        if br.mode == "sleep":
+            look = (0.0, 0.45)
+
+        tail = math.sin(t * 1.9)
+        dy = 0.0
+        sx = sy = 1.0
+        rot = 0.0
+        state = br.mode
+
+        if state == "walk":
+            ph = (t * 7.4) % 1.0
+            dy = -abs(math.sin(ph * math.pi)) * 7.0
+            sy = 1.0 + 0.035 * math.sin(ph * math.pi * 2)
+            tail = math.sin(t * 5.0)
+        elif state == "happy":
+            # 挤压参数只取 6 档，精灵缓存才不会被连续值打爆
+            k = round(min(1.0, (now - br.mode_t0) / 0.28) * 5) / 5
+            sy = 1.0 - 0.075 * math.sin(k * math.pi)
+            sx = 1.0 + 0.055 * math.sin(k * math.pi)
+            dy = -abs(math.sin(t * 9.0)) * 2.5
+            tail = 0.8 * math.sin(k * math.pi * 2)
+        elif state == "sleep":
+            br2 = math.sin(t * 1.25)
+            sy = 1.0 + 0.012 * br2
+            sx = 1.0 - 0.008 * br2
+            tail = 0.15 + math.sin(t * 0.8) * 0.1
+        elif state == "drag":
+            rot = math.sin(t * 5.2) * 7.0
+            sy, sx = 1.06, 0.97
+            tail = 0.6
+            look = (0.0, -0.85)
+        else:
+            # 呼吸用贴图位移做，不进精灵缓存键，几乎零成本
+            dy = math.sin(t * 1.7) * 1.3
+
+        if br.jump_t0 is not None:
+            jt = now - br.jump_t0
+            if jt < 0.44:
+                k = jt / 0.44
+                dy = -math.sin(k * math.pi) * 34.0
+                sy = 1.0 + 0.10 * math.sin(k * math.pi)
+                sx = 1.0 - 0.06 * math.sin(k * math.pi)
+            else:
+                br.jump_t0 = None
+
+        blink = 1.0 if now < br.blink_until else 0.0
+        ear = 0.0
+        if now < br.ear_until:
+            ear = 0.5 + 0.5 * math.cos((br.ear_until - now) * 40.0)
+
+        sprite = self.cat.get(state=state, theme=self.theme, eye=look, blink=blink,
+                              tail=tail, ear=ear, dy=0.0, sx=sx, sy=sy, rot=rot)
+        if abs(s - 1.0) > 0.01:
+            sprite = self._scaled(sprite, s)
+
+        frame = self._canvas
+        frame.paste((0, 0, 0, 0), self._bbox)      # 只清上一帧画过的地方
+        frame.alpha_composite(sprite, (x_off, int(y_off + dy)))
+
+        if br.bubble:
+            b = self._bubble_img(br.bubble)
+            bx = int(self.CW / 2 - b.width / 2)
+            by = int(y_off + dy - 4 - b.height + 6)
+            frame.alpha_composite(b, (max(2, bx), max(2, by)))
+
+        alive = []
+        for hx, hy, age in self.hearts:
+            age += dt
+            if age > 1.6:
+                continue
+            img = self.heart_img
+            al = int(255 * max(0.0, min(1.0, 1.6 - age)))
+            if al < 255:
+                img = img.copy()
+                img.putalpha(img.getchannel("A").point(lambda v: v * al // 255))
+            frame.alpha_composite(img, (int(hx), int(hy - age * 46)))
+            alive.append([hx, hy, age])
+        self.hearts = alive
+
+        alive = []
+        for zx, zy, age in self.zzz:
+            age += dt
+            if age > 2.4:
+                continue
+            img = self.zzz_img.copy()
+            al = int(235 * max(0.0, min(1.0, 2.4 - age)))
+            img.putalpha(img.getchannel("A").point(lambda v: v * al // 255))
+            frame.alpha_composite(img, (int(zx + age * 14), int(zy - age * 26)))
+            alive.append([zx, zy, age])
+        self.zzz = alive
+
+        raw = frame.getbbox()
+        if not raw:
+            return
+        G = 32
+        bbox = (max(0, raw[0] // G * G), max(0, raw[1] // G * G),
+                min(self.CW, -(-raw[2] // G) * G), min(self.CH, -(-raw[3] // G) * G))
+        self._bbox = bbox
+        crop = frame.crop(bbox)
+        x, y = self._win_pos()
+        self.win.present(crop, x + bbox[0], y + bbox[1])
+        if not self._shown:
+            self.win.show(True)
+            self._shown = True
+
+    # ------------------------------------------------------------ 生命周期
+    def shutdown(self):
+        try:
+            self.tray.remove()
+        except Exception:
+            pass
+        try:
+            if self.cfg_path:
+                config.save(self.cfg, self.cfg_path)
+        except Exception:
+            pass
+        self.win.stop_timer()
+        self.win.close()
+
+    # ------------------------------------------------------------ 自检
+    def _finish_selftest(self):
+        self.selftest_at = None
+        try:
+            x, y = self._win_pos()
+            shot = ImageGrab.grab(bbox=(x, y, x + self.CW, y + self.CH))
+            shot.save(os.path.join(os.path.dirname(self.log_path), "selftest_screen.png"))
+            out = ["pos=(%d,%d)" % (x, y), "scale=%.2f" % self.scale,
+                   "bbox=%s" % (self._bbox,), "mode=%s" % self.brain.mode,
+                   "tray=%s" % self.tray._added]
+            for name, pt in (("corner", (x + 8, y + 8)),
+                             ("body", (x + self.ANCHOR[0], y + self.ANCHOR[1] - 90))):
+                h = win32.user32.WindowFromPoint(wt.POINT(*pt))
+                out.append("WindowFromPoint %-6s -> %s" % (name, "self" if h == self.win.hwnd else "other"))
+            with open(os.path.join(os.path.dirname(self.log_path), "selftest.txt"),
+                      "w", encoding="utf-8") as f:
+                f.write("\n".join(out))
+            print("\n".join(out))
+        except Exception:
+            self.log(traceback.format_exc())
+        self.shutdown()

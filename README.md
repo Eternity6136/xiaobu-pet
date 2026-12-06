@@ -1,0 +1,138 @@
+# 小布猫 · xiaobu-pet
+
+> 一只住在 Windows 桌面上的透明小猫。纯 Python + Pillow 手绘，没有一个图片素材，装完就能跑。
+
+A tiny transparent desktop cat for Windows. Everything — the cat, the bubbles, the hearts, the tray icon — is
+drawn procedurally with Pillow, so the whole project is ~1500 lines of Python and no binary assets.
+
+![screenshot](docs/screenshot.png)
+
+## 它能干什么
+
+- **透明置顶**：逐像素 alpha 的分层窗口，边缘柔和，透明处**不挡鼠标点击**
+- **会看你**：眼珠跟着鼠标转；鼠标靠近会盯着你
+- **会跟着你**：菜单里打开「跟着鼠标走」，它就一路小跑跟到光标旁边（保持一点距离，不烦人）
+- **能摸**：单击摸头冒爱心；鼠标在头顶停 1 秒也会自动呼噜
+- **能拎**：按住拖动，它会歪着被拎走，松手落地
+- **会偷懒**：闲置 2.5 分钟自己打盹冒 `z`，动一下鼠标就醒
+- **会管你**：每 45 分钟提醒喝水、深夜劝你睡觉（都可以关）
+- **不挡路**：托盘菜单里一键「鼠标穿透」，它就变成纯装饰
+- **能换装**：奶油橘 / 深橘 / 黑猫 / 灰猫四套毛色，滚轮或菜单缩放 0.6~1.6 倍
+
+## 快速开始
+
+需要 Windows 10/11 + Python 3.9+。
+
+```bash
+pip install pillow
+git clone https://github.com/Eternity6136/xiaobu-pet.git
+cd xiaobu-pet
+python -m xiaobu_pet
+```
+
+也可以双击 `start_pet.bat`（无控制台窗口），或者装成命令：
+
+```bash
+pip install .
+xiaobu-pet
+```
+
+第一次运行会在根目录生成 `config.json`，之后所有改动都会记在里面。
+
+## 操作
+
+| 操作 | 效果 |
+| --- | --- |
+| 左键单击 | 摸头（冒爱心 + 说一句话） |
+| 左键双击 | 原地跳一下 |
+| 按住拖动 | 把猫拎走，松手落地 |
+| 鼠标停在头顶 1 秒 | 自动呼噜（25 秒冷却） |
+| 右键点猫 | 猫的菜单（跟谁走、睡觉、喝水提醒、换毛色…） |
+| 左键 / 右键点托盘图标 | 托盘菜单（隐藏、穿透、开机自启、退出） |
+| 滚轮 | 缩放（部分输入法/窗口抢焦点时可能不灵，用菜单也一样） |
+
+> 开了「鼠标穿透」之后就点不到猫了，右上角托盘图标还在，从托盘菜单关掉即可。
+
+## 配置
+
+`config.json` 里常用的几项：
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `theme` | `"cream"` | 毛色：`cream` / `orange` / `black` / `gray` |
+| `scale` | `0` | 缩放，0 = 按屏幕自动（2K 以上自动放大） |
+| `follow` | `false` | 启动就跟着鼠标 |
+| `click_through` | `false` | 启动就完全穿透 |
+| `sleep_after_seconds` | `150` | 鼠标静止多久开始打盹 |
+| `chat_interval_minutes` | `[7, 13]` | 随机搭话的间隔区间 |
+| `water_reminder_minutes` | `45` | 喝水提醒间隔，`0` 关闭 |
+| `night` | `{"start": 23, "end": 5}` | 夜间时段只说“早点睡” |
+| `lines` | 见文件 | 所有台词，按场景分组，随便改 |
+
+台词是纯文本数组，加一句就行：
+
+```json
+{
+  "lines": {
+    "idle": ["喵～", "写代码记得存盘。", "这段真的不需要注释吗？"]
+  }
+}
+```
+
+配置坏了也不会崩：解析失败自动回落到默认值，缺的键用默认值补全（所以升级版本不会写坏你的配置）。
+
+## 换形象
+
+猫的每一根线都是代码画的，改配色只要动 `xiaobu_pet/art.py` 顶部的 `THEMES`：
+
+```python
+"black": dict(fur=(98, 94, 104), fur_dk=(76, 72, 82), cream=(232, 228, 236),
+              pink=(232, 140, 158), eye=(240, 206, 96), outline=(32, 30, 38))
+```
+
+想加一套自己的毛色，往 `THEMES` 里塞一条，再把 `THEME_ORDER` 补上即可。
+
+## 开发
+
+```
+xiaobu_pet/
+├── art.py      画画：猫、气泡、爱心、托盘图标（3 倍超采样 + LRU 缓存）
+├── brain.py    行为：纯逻辑状态机，不碰窗口，可直接单测
+├── win32.py    Win32 封装：分层窗口、原生菜单、托盘、开机自启
+├── app.py      粘合：窗口 + 渲染 + 鼠标交互
+├── config.py   配置合并/读写
+└── cli.py      命令行入口
+```
+
+```bash
+pip install -e ".[dev]"
+python -m unittest discover -s tests -v     # 27 个用例，全部离屏运行
+python tools/preview.py                     # 重新生成 docs/preview.png
+python tools/bench.py                       # 跑分：每帧耗时 + 内存
+```
+
+当前实测（2880×1800，缩放 1.25x）：静止 1.3 ms/帧、行走 1.3 ms/帧、内存约 36 MB。
+静止时帧率降到 25 fps，动起来才 40 fps —— 桌面挂件不该抢 CPU。
+
+### 打一个 exe
+
+```bash
+pip install pyinstaller
+pyinstaller -F -w -n xiaobu-pet --icon assets/icon.ico -m xiaobu_pet
+```
+
+## 一些实现上的选择
+
+- **不用 Electron**：一个桌面挂件不值得吃掉 200 MB 内存。
+- **没有图片素材**：整只猫是 Pillow 画出来的，换毛色只是换一组 RGB，仓库里没有一个 PNG。
+- **分层窗口而不是 `-transparentcolor`**：颜色键透明会在边缘留一圈彩边，逐像素 alpha 才干净。
+- **半透明细节走独立图层**：直接往 RGBA 上画半透明颜色是“替换”而不是“混合”，深色壁纸上会变成洞。
+- **bob 用贴图位移**：上下浮动不进精灵缓存键，缓存命中率才撑得住。
+
+## 平台
+
+只支持 Windows（用到了 `UpdateLayeredWindow`、托盘、注册表自启）。macOS / Linux 的窗口透明机制完全不同，没做适配。
+
+## License
+
+[MIT](LICENSE)
