@@ -27,6 +27,7 @@ drawn procedurally with Pillow, so the whole project is ~1500 lines of Python an
 pip install pillow
 git clone https://github.com/Eternity6136/xiaobu-pet.git
 cd xiaobu-pet
+pip install -e .          # 可选但推荐：装完在任何目录都能 python -m xiaobu_pet
 python -m xiaobu_pet
 ```
 
@@ -38,7 +39,8 @@ xiaobu-pet
 ```
 
 **想随手开关？** 把仓库里的 `开关小猫.bat` 复制到桌面（或右键固定到任务栏）：
-没启动时双击它就启动，已经在跑就隐藏/显示。命令行同样有：
+没启动时双击它就启动，已经在跑就隐藏/显示。脚本会先自检包有没有装好，没装会直接告诉你命令。
+建议先 `pip install -e .`，这样开关脚本放在桌面也能找到程序。命令行同样有：
 
 ```bash
 python -m xiaobu_pet --toggle   # 开/关（没在跑就启动）
