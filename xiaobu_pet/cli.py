@@ -33,7 +33,9 @@ def _single_instance():
         k32.CreateMutexW.restype = ctypes.c_void_p
         h = k32.CreateMutexW(None, False, MUTEX_NAME)
         if ctypes.get_last_error() == 183:      # ERROR_ALREADY_EXISTS
-            return None
+            # 互斥量可能是上一个崩掉的进程留下的，确认窗口还在才拒绝启动
+            if win32.user32.FindWindowW("XiaoBuPetWnd", None):
+                return None
         return h
     except Exception:
         return 0

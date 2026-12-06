@@ -92,6 +92,10 @@ xiaobu-pet
 
 想加一套自己的毛色，往 `THEMES` 里塞一条，再把 `THEME_ORDER` 补上即可。
 
+| 奶油橘（默认） | 黑猫 |
+| --- | --- |
+| ![cream](docs/preview.png) | ![black](docs/preview_black.png) |
+
 ## 开发
 
 ```

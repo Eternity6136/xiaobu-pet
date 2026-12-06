@@ -132,6 +132,8 @@ def _declare():
     user32.LoadIconW.restype = c_void_p
     user32.LoadIconW.argtypes = [wt.HINSTANCE, c_void_p]
     user32.LoadImageW.argtypes = [wt.HINSTANCE, wt.LPCWSTR, wt.UINT, c_int, c_int, wt.UINT]
+    user32.FindWindowW.restype = wt.HWND
+    user32.FindWindowW.argtypes = [wt.LPCWSTR, wt.LPCWSTR]
     user32.ValidateRect.argtypes = [wt.HWND, c_void_p]
     user32.ShowWindow.argtypes = [wt.HWND, c_int]
     user32.DestroyWindow.argtypes = [wt.HWND]
@@ -308,10 +310,12 @@ class LayeredWindow:
         user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex)
 
     def close(self):
-        if self.hwnd:
-            hwnd, self.hwnd = self.hwnd, None
-            _WINDOWS.pop(hwnd, None)
-            user32.DestroyWindow(hwnd)
+        hwnd = self.hwnd
+        if not hwnd:
+            return
+        user32.DestroyWindow(hwnd)      # 期间还要收 WM_DESTROY，所以别提前摘表
+        _WINDOWS.pop(hwnd, None)
+        self.hwnd = None
 
     # -- 消息
     def _handle(self, msg, wp, lp):
