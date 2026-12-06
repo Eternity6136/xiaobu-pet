@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import faulthandler
+import os
 import sys
+import time
 
 from . import config, win32
 
@@ -22,6 +25,9 @@ def build_parser():
     p.add_argument("--follow", action="store_true", help="启动就跟着鼠标")
     p.add_argument("--click-through", action="store_true", help="启动就完全穿透鼠标")
     p.add_argument("--no-tray", action="store_true", help="不创建托盘图标")
+    p.add_argument("--toggle", action="store_true",
+                   help="开/关正在运行的小猫（没在跑就直接启动）")
+    p.add_argument("--status", action="store_true", help="看看它现在有没有在跑")
     p.add_argument("--selftest", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("-v", "--version", action="store_true", help="显示版本后退出")
     return p
@@ -33,9 +39,11 @@ def _single_instance():
         k32.CreateMutexW.restype = ctypes.c_void_p
         h = k32.CreateMutexW(None, False, MUTEX_NAME)
         if ctypes.get_last_error() == 183:      # ERROR_ALREADY_EXISTS
-            # 互斥量可能是上一个崩掉的进程留下的，确认窗口还在才拒绝启动
-            if win32.user32.FindWindowW("XiaoBuPetWnd", None):
-                return None
+            # 互斥量可能是上一个崩掉的进程留下的，等两秒看窗口会不会出现
+            for _ in range(10):
+                if win32.user32.FindWindowW("XiaoBuPetWnd", None):
+                    return None
+                time.sleep(0.2)
         return h
     except Exception:
         return 0
@@ -50,6 +58,14 @@ def main(argv=None):
         return 0
 
     win32.set_dpi_awareness()
+
+    if args.status:
+        hwnd = win32.user32.FindWindowW("XiaoBuPetWnd", None)
+        print("运行中 hwnd=%s" % hwnd if hwnd else "没在运行")
+        return 0
+    if args.toggle and win32.post_toggle():
+        return 0
+
     cfg = config.load(args.config)
     if args.theme:
         cfg["theme"] = args.theme
@@ -69,6 +85,13 @@ def main(argv=None):
         if lock is None:
             print("小布猫已经在跑了。")
             return 1
+
+    road = os.path.join(os.path.dirname(os.path.abspath(config.default_path())), "pet.log")
+    try:
+        _crash = open(road, "a", encoding="utf-8")
+        faulthandler.enable(_crash, all_threads=True)
+    except Exception:
+        pass
 
     from .app import PetApp
     app = PetApp(cfg, cfg_path=args.config or config.default_path(),

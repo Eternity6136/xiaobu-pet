@@ -21,6 +21,7 @@ WM_DESTROY, WM_PAINT, WM_TIMER, WM_NULL = 0x0002, 0x000F, 0x0113, 0x0000
 WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP = 0x0200, 0x0201, 0x0202
 WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_MOUSEWHEEL = 0x0203, 0x0205, 0x020A
 WM_CLOSE, WM_HOTKEY = 0x0010, 0x0312
+WM_TOGGLE_FALLBACK = 0x8000 + 3      # 自定义消息兜底（WM_APP 常量在后面才定义）
 
 # ---- 全局热键
 MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN = 0x0001, 0x0002, 0x0004, 0x0008
@@ -30,7 +31,7 @@ _VK_NAMES = {
     "space": 0x20, "tab": 0x09, "enter": 0x0D, "esc": 0x1B, "escape": 0x1B,
     "insert": 0x2D, "delete": 0x2E, "home": 0x24, "end": 0x23,
     "pageup": 0x21, "pagedown": 0x22, "left": 0x25, "up": 0x26,
-    "right": 0x27, "down": 0x28, "`": 0xC0, "-": 0xBD, "=": 0xBB,
+    "right": 0x27, "down": 0x28, "`": 0xC0, "grave": 0xC0, "-": 0xBD, "=": 0xBB,
 }
 WM_APP = 0x8000
 WM_TRAY = WM_APP + 1
@@ -143,6 +144,8 @@ def _declare():
     user32.LoadIconW.restype = c_void_p
     user32.LoadIconW.argtypes = [wt.HINSTANCE, c_void_p]
     user32.LoadImageW.argtypes = [wt.HINSTANCE, wt.LPCWSTR, wt.UINT, c_int, c_int, wt.UINT]
+    user32.RegisterWindowMessageW.restype = wt.UINT
+    user32.RegisterWindowMessageW.argtypes = [wt.LPCWSTR]
     user32.RegisterHotKey.argtypes = [wt.HWND, c_int, wt.UINT, wt.UINT]
     user32.UnregisterHotKey.argtypes = [wt.HWND, c_int]
     user32.FindWindowW.restype = wt.HWND
@@ -373,11 +376,15 @@ class TrayIcon:
         self.tip = tip
 
     def _load_icon(self):
+        self.icon_error = None
         if self._icon_path and os.path.exists(self._icon_path):
             h = user32.LoadImageW(None, self._icon_path, IMAGE_ICON, 0, 0,
                                   LR_LOADFROMFILE | LR_DEFAULTSIZE)
             if h:
                 return h
+            self.icon_error = "LoadImage 失败: %s" % self._icon_path
+        else:
+            self.icon_error = "图标文件不存在: %s" % self._icon_path
         return user32.LoadIconW(None, IDI_APPLICATION)
 
     def _data(self):
@@ -393,11 +400,12 @@ class TrayIcon:
 
     def add(self):
         if self._added:
-            return
+            return True
         self.hicon = self._load_icon()
         nid = self._data()
-        shell32.Shell_NotifyIconW(NIM_ADD, byref(nid))
-        self._added = True
+        ok = bool(shell32.Shell_NotifyIconW(NIM_ADD, byref(nid)))
+        self._added = ok
+        return ok
 
     def set_tip(self, tip):
         self.tip = tip
@@ -411,6 +419,23 @@ class TrayIcon:
         nid = self._data()
         shell32.Shell_NotifyIconW(NIM_DELETE, byref(nid))
         self._added = False
+
+
+# ---------------------------------------------------------------- 单实例开关
+TOGGLE_MESSAGE_NAME = "XiaoBuPet_Toggle_v1"
+
+
+def toggle_message():
+    """一个系统级注册消息：外部进程（开关.bat）靠它让猫显示/隐藏。"""
+    return user32.RegisterWindowMessageW(TOGGLE_MESSAGE_NAME) or WM_TOGGLE_FALLBACK
+
+
+def post_toggle():
+    """给正在跑的实例发开关消息；没有实例返回 False。"""
+    hwnd = user32.FindWindowW("XiaoBuPetWnd", None)
+    if not hwnd:
+        return False
+    return bool(user32.PostMessageW(hwnd, toggle_message(), 0, 0))
 
 
 # ---------------------------------------------------------------- 热键

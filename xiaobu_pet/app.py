@@ -33,6 +33,7 @@ class PetApp:
     CW, CH = 400, 460          # 画布尺寸
     ANCHOR = (200, 420)        # 猫的落脚点在画布中的位置
     HEAD_UP = 88               # 头心相对落脚点的高度（scale=1）
+    FALLBACK_TOGGLES = ["Ctrl+Alt+P", "Ctrl+Alt+F9", "Ctrl+Shift+Alt+P", "Ctrl+Alt+Grave"]
 
     def __init__(self, cfg, cfg_path=None, scale=0.0, selftest=False):
         win32.set_dpi_awareness()
@@ -74,12 +75,17 @@ class PetApp:
                                        *self._win_pos(), on_message=self._on_message,
                                        class_name="XiaoBuPetWnd")
         self.tray = win32.TrayIcon(self.win.hwnd, self._icon_path(), "小布猫")
-        if cfg.get("tray", True):
-            self.tray.add()
+        self._msg_toggle = win32.toggle_message()
+        tray_ok = self.tray.add() if cfg.get("tray", True) else None
         self.win.start_timer(32)
         self._setup_hotkeys()
         self._update_tip()
         self._sync_click_through()
+        self.log("启动 v%s pid=%d scale=%.2f theme=%s tray=%s hotkeys=%s"
+                 % (__import__("xiaobu_pet").__version__, os.getpid(), self.scale,
+                    self.theme, tray_ok, self.hk_ok))
+        if tray_ok is False:
+            self.log("托盘图标创建失败：%s" % getattr(self.tray, "icon_error", "?"))
         if selftest:
             self.selftest_at = time.perf_counter() + 2.2
 
@@ -96,8 +102,18 @@ class PetApp:
             win32.register_hotkey(self.win.hwnd, HK_QUIT, self.hotkey_quit),
         }
         if self.hotkey_toggle and not self.hk_ok["toggle"]:
-            self.brain.say("%s 被别的程序占了，改用托盘图标开关。" % self.hotkey_toggle)
-            self.log("hotkey busy: %s" % self.hotkey_toggle)
+            for alt in self.FALLBACK_TOGGLES:
+                if alt.lower() == self.hotkey_toggle.lower():
+                    continue
+                if win32.register_hotkey(self.win.hwnd, HK_TOGGLE, alt):
+                    self.brain.say("%s 被占用了，改用 %s 开关。" % (self.hotkey_toggle, alt))
+                    self.log("hotkey busy: %s -> fallback %s" % (self.hotkey_toggle, alt))
+                    self.hotkey_toggle = alt
+                    self.hk_ok["toggle"] = True
+                    break
+            else:
+                self.brain.say("快捷键被占用了，双击桌面「开关小猫」也能开关。")
+                self.log("hotkey busy, no fallback: %s" % self.hotkey_toggle)
 
     def _on_hotkey(self, hid):
         if hid == HK_TOGGLE:
@@ -180,6 +196,9 @@ class PetApp:
                 self._menu_pending = "tray"
             elif lp in (WM_LBUTTONUP, WM_LBUTTONDBLCLK):
                 self.toggle_visible()          # 点一下图标就开关，不用进菜单
+            return True
+        if msg == self._msg_toggle:
+            self.toggle_visible()
             return True
         if msg == win32.WM_HOTKEY:
             self._on_hotkey(int(wp))
@@ -539,6 +558,7 @@ class PetApp:
 
     # ------------------------------------------------------------ 生命周期
     def shutdown(self):
+        self.log("退出 pid=%d" % os.getpid())
         if self.win.hwnd:
             for hid in (HK_TOGGLE, HK_QUIT):
                 win32.unregister_hotkey(self.win.hwnd, hid)
