@@ -3,7 +3,7 @@
 > 一只住在 Windows 桌面上的透明小猫。纯 Python + Pillow 手绘，没有一张精灵图，装完就能跑。
 
 A tiny transparent desktop cat for Windows. The cat, the bubbles, the hearts and even the tray icon are
-drawn procedurally with Pillow — no sprite sheets, just ~1.4k lines of Python.
+drawn procedurally with Pillow — no sprite sheets, just over 2k lines of Python.
 
 ![screenshot](docs/screenshot.png)
 
