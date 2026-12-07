@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import datetime
+import math
 import random
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
@@ -32,8 +33,12 @@ class Bounds:
 
 class Brain:
     WALK_SPEED = 76.0
-    FOLLOW_SPEED = 128.0
-    FOLLOW_GAP = 140.0
+    # 跟随：目标是“光标旁边一点”，不是光标本身，免得挡住你要点的东西
+    FOLLOW_MAX = 300.0        # px/s
+    FOLLOW_MIN = 55.0
+    FOLLOW_STOP = 120.0       # 进这个半径就停（会乘 scale）
+    FOLLOW_RESUME = 90.0      # 再往外拉这么远才重新追（滞回，防抖）
+    FOLLOW_OFFSET = (-150.0, -75.0)   # 相对光标（会乘 scale）
     HAPPY_TIME = 1.15
     PAT_COOLDOWN = 25.0
     WAKE_MOVE = 20.0
@@ -56,6 +61,10 @@ class Brain:
         self.bubble: Optional[str] = None
         self.bubble_until = 0.0
         self.following = bool(cfg.get("follow"))
+        self.follow_walking = False
+        self.speed = 0.0
+        self.scale = 1.0
+        self.virtual: Optional[Bounds] = None
         self.remind_on = (cfg.get("water_reminder_minutes") or 0) > 0
         self.next_remind = now + (cfg.get("water_reminder_minutes") or 0) * 60
         lo, hi = sorted(max(1, v) for v in (cfg.get("chat_interval_minutes") or [7, 13])[:2])
@@ -98,7 +107,7 @@ class Brain:
         self.events.append((kind, n))
 
     def _clamp(self):
-        b = self.bounds
+        b = self.virtual if (self.following and self.virtual) else self.bounds
         self.ax = min(max(self.ax, b.left + 40), b.right - 40)
         self.ay = min(max(self.ay, b.top + 220), b.bottom + 4)
 
@@ -106,6 +115,20 @@ class Brain:
         """拖到另一块屏幕后调用，换一套边界。"""
         self.bounds = bounds
         self._clamp()
+
+    def set_virtual(self, bounds: Bounds):
+        """整个虚拟桌面（多屏拼起来）。跟随的时候用它，才追得到另一块屏。"""
+        self.virtual = bounds
+
+    def set_scale(self, scale):
+        self.scale = max(0.6, min(1.6, float(scale)))
+
+    def follow_target(self, cursor):
+        ox, oy = self.FOLLOW_OFFSET
+        return cursor[0] + ox * self.scale, cursor[1] + oy * self.scale
+
+    def follow_stop(self):
+        return self.FOLLOW_STOP * self.scale
 
     # ------------------------------------------------------------ 交互
     def greet(self, now=None):
@@ -209,12 +232,7 @@ class Brain:
         # 走动
         if self.mode in ("idle", "walk") and not self.dragging:
             if self.following:
-                dx = cursor[0] - self.ax
-                if abs(dx) > self.FOLLOW_GAP:
-                    self.ax += (self.FOLLOW_SPEED if dx > 0 else -self.FOLLOW_SPEED) * dt
-                    self.mode = "walk"
-                elif self.mode == "walk":
-                    self._set_mode("idle", now)
+                self._follow(now, cursor, dt)
             elif self.mode == "walk":
                 if abs(self.ax - self.target_x) < 6:
                     self._set_mode("idle", now)
@@ -260,6 +278,39 @@ class Brain:
             self._emit("zzz", 1)
 
         self._clamp()
+
+    def _follow(self, now, cursor, dt):
+        """追到光标左上方，靠近了停，被拉远了再追 —— 死区+滞回，不会抖。"""
+        tx, ty = self.follow_target(cursor)
+        dx, dy = tx - self.ax, ty - self.ay
+        dist = math.hypot(dx, dy)
+        stop = self.follow_stop()
+
+        if self.follow_walking:
+            if dist <= stop + 0.5:          # 0.5px 容差，否则浮点误差会永远“差一点”
+                self.follow_walking = False
+        elif dist > stop + self.FOLLOW_RESUME:
+            self.follow_walking = True
+
+        if not self.follow_walking or dist < 1.0:
+            self.speed = 0.0
+            if self.mode == "walk":
+                self._set_mode("idle", now)
+            return
+
+        v = min(self.FOLLOW_MAX, max(self.FOLLOW_MIN, (dist - stop) * 3.0))
+        step = min(dist - stop, v * dt)
+        if step <= 0.5:                      # 到站了，别在原地踏步
+            self.follow_walking = False
+            self.speed = 0.0
+            if self.mode == "walk":
+                self._set_mode("idle", now)
+            return
+        if dt > 0:
+            self.speed = step / dt
+        self.ax += dx / dist * step
+        self.ay += dy / dist * step
+        self.mode = "walk"
 
     def _moved(self, cursor):
         if self.last_cursor is None:

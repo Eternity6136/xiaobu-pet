@@ -52,6 +52,7 @@ class PetApp:
         self._hidden = False
         self._shown = False
         self._last_toggle = 0.0
+        self._walk_phase = 0.0
         self._menu_pending = None
         self._dragging = False
         self._drag_off = (0, 0)
@@ -69,6 +70,8 @@ class PetApp:
         self.bounds = Bounds(*wa)
         start = (wa[2] - 240, wa[3] - 26)
         self.brain = Brain(cfg, self.bounds, start, now=time.time())
+        self.brain.set_scale(self.scale)
+        self.brain.set_virtual(Bounds(*win32.virtual_screen()))
         self.brain.greet()
 
         self.win = win32.LayeredWindow("小布猫", self.CW, self.CH,
@@ -307,6 +310,7 @@ class PetApp:
             br.on_click(now)
         elif cmd == CMD_FOLLOW:
             br.toggle_follow(now)
+            br.follow_walking = False
         elif cmd == CMD_SLEEP:
             br.sleep_now(now)
         elif cmd == CMD_WATER:
@@ -371,6 +375,7 @@ class PetApp:
     def set_scale(self, v):
         self.scale = max(0.6, min(1.6, round(v, 2)))
         self.cfg["scale"] = self.scale
+        self.brain.set_scale(self.scale)
 
     # ------------------------------------------------------------ 每帧
     def tick(self):
@@ -411,6 +416,7 @@ class PetApp:
                            self.bounds.right, self.bounds.bottom):
             self.bounds = Bounds(*wa)
             self.brain.set_bounds(self.bounds)
+            self.brain.set_virtual(Bounds(*win32.virtual_screen()))
 
     def _drain_events(self):
         y_off = self.ANCHOR[1] - art.FEET * self.scale
@@ -481,8 +487,10 @@ class PetApp:
         state = br.mode
 
         if state == "walk":
-            ph = (t * 7.4) % 1.0
-            dy = -abs(math.sin(ph * math.pi)) * 7.0
+            sp = getattr(br, "speed", 0.0) or 0.0
+            self._walk_phase = (self._walk_phase + dt * (5.5 + min(3.0, sp / 90.0))) % 1.0
+            ph = self._walk_phase
+            dy = -abs(math.sin(ph * math.pi)) * (7.0 + min(3.0, sp / 120.0))
             sy = 1.0 + 0.035 * math.sin(ph * math.pi * 2)
             tail = math.sin(t * 5.0)
         elif state == "happy":

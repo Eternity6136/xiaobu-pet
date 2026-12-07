@@ -106,10 +106,40 @@ class TestFollow(unittest.TestCase):
         run(b, 2.0, cursor=(1500, 500))
         self.assertGreater(b.ax, x0 + 50)
 
-    def test_keeps_distance(self):
+    def test_follows_vertically_too(self):
         b = make({"follow": True}, start=(900, 1000))
-        run(b, 3.0, cursor=(950, 1000))
-        self.assertLess(abs(b.ax - 950), Brain.FOLLOW_GAP + 40)
+        run(b, 2.0, cursor=(900, 400))
+        self.assertLess(b.ay, 1000 - 50, "应该往上追，而不是只左右滑动")
+
+    def test_stops_beside_cursor_not_on_it(self):
+        b = make({"follow": True}, start=(300, 1000))
+        cursor = (1500, 500)
+        run(b, 8.0, cursor=cursor)
+        tx, ty = b.follow_target(cursor)
+        import math
+        self.assertLessEqual(math.hypot(b.ax - tx, b.ay - ty), b.follow_stop() + 25)
+        self.assertGreater(abs(b.ax - cursor[0]), 80, "别贴到光标上挡住点击")
+
+    def test_dead_zone_does_not_jitter(self):
+        b = make({"follow": True}, start=(900, 1000))
+        run(b, 4.0, cursor=(900, 900))
+        self.assertEqual(b.mode, "idle")
+        x0, y0 = b.ax, b.ay
+        for i in range(20):
+            b.tick(b.now + 0.1, (906, 906), 0.1)
+        self.assertEqual((b.ax, b.ay), (x0, y0), "光标小幅晃动时不该跟着抖")
+
+    def test_follow_crosses_monitors(self):
+        b = make({"follow": True}, start=(1500, 1000))
+        b.set_virtual(Bounds(0, 0, 3840, 1040))
+        run(b, 8.0, cursor=(3000, 700))
+        self.assertGreater(b.ax, 1920, "第二块屏也要追得过去")
+
+    def test_follow_speed_is_capped(self):
+        b = make({"follow": True}, start=(200, 1000))
+        b.tick(T0, (2000, 500), 0.1)
+        b.tick(T0 + 0.1, (2000, 500), 0.1)
+        self.assertLessEqual(b.speed, Brain.FOLLOW_MAX + 0.001)
 
 
 class TestReminders(unittest.TestCase):
