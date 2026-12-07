@@ -1,9 +1,9 @@
 # 小布猫 · xiaobu-pet
 
-> 一只住在 Windows 桌面上的透明小猫。纯 Python + Pillow 手绘，没有一个图片素材，装完就能跑。
+> 一只住在 Windows 桌面上的透明小猫。纯 Python + Pillow 手绘，没有一张精灵图，装完就能跑。
 
-A tiny transparent desktop cat for Windows. Everything — the cat, the bubbles, the hearts, the tray icon — is
-drawn procedurally with Pillow, so the whole project is ~1500 lines of Python and no binary assets.
+A tiny transparent desktop cat for Windows. The cat, the bubbles, the hearts and even the tray icon are
+drawn procedurally with Pillow — no sprite sheets, just ~1.4k lines of Python.
 
 ![screenshot](docs/screenshot.png)
 
