@@ -19,7 +19,7 @@ WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_MOUSEWHEEL = 0x0203, 0x0205, 0x020A
 WM_CLOSE = 0x0010
 
 # 菜单命令（宠物菜单与托盘菜单共用）
-CMD_PAT, CMD_FOLLOW, CMD_SLEEP, CMD_WATER = 100, 101, 102, 103
+CMD_PAT, CMD_SLEEP, CMD_WATER = 100, 102, 103
 CMD_MOVE, CMD_SMALLER, CMD_BIGGER, CMD_THEME = 104, 105, 106, 107
 CMD_THROUGH, CMD_AUTOSTART, CMD_QUIT, CMD_TOGGLE = 108, 109, 110, 111
 
@@ -53,6 +53,7 @@ class PetApp:
         self._shown = False
         self._last_toggle = 0.0
         self._walk_phase = 0.0
+        self._cfg_dirty = False
         self._menu_pending = None
         self._dragging = False
         self._drag_off = (0, 0)
@@ -70,8 +71,7 @@ class PetApp:
         self.bounds = Bounds(*wa)
         start = (wa[2] - 240, wa[3] - 26)
         self.brain = Brain(cfg, self.bounds, start, now=time.time())
-        self.brain.set_scale(self.scale)
-        self.brain.set_virtual(Bounds(*win32.virtual_screen()))
+        self._update_margins()
         self.brain.greet()
 
         self.win = win32.LayeredWindow("小布猫", self.CW, self.CH,
@@ -79,6 +79,7 @@ class PetApp:
                                        class_name="XiaoBuPetWnd")
         self.tray = win32.TrayIcon(self.win.hwnd, self._icon_path(), "小布猫")
         self._msg_toggle = win32.toggle_message()
+        self._msg_taskbar = win32.taskbar_created_message()
         tray_ok = self.tray.add() if cfg.get("tray", True) else None
         self.win.start_timer(32)
         self._setup_hotkeys()
@@ -120,13 +121,16 @@ class PetApp:
             else:
                 self.brain.say("快捷键被占用了，双击桌面「开关小猫」也能开关。")
                 self.log("hotkey busy, no fallback: %s" % self.hotkey_toggle)
-        if self.hotkey_quit and not self.hk_ok["quit"]:
-            for alt in ("Ctrl+Alt+F10", "Ctrl+Shift+Alt+Q"):
-                if win32.register_hotkey(self.win.hwnd, HK_QUIT, alt):
-                    self.log("quit hotkey busy: %s -> %s" % (self.hotkey_quit, alt))
-                    self.hotkey_quit = alt
-                    self.hk_ok["quit"] = True
-                    break
+        for key, hid, alts in (("quit", HK_QUIT, ("Ctrl+Alt+F10", "Ctrl+Shift+Alt+Q")),
+                               ("through", HK_THROUGH, ("Ctrl+Alt+F8", "Ctrl+Shift+Alt+O"))):
+            if getattr(self, "hotkey_" + key) and not self.hk_ok[key]:
+                for alt in alts:
+                    if win32.register_hotkey(self.win.hwnd, hid, alt):
+                        self.log("%s hotkey busy: %s -> %s"
+                                 % (key, getattr(self, "hotkey_" + key), alt))
+                        setattr(self, "hotkey_" + key, alt)
+                        self.hk_ok[key] = True
+                        break
 
     def _on_hotkey(self, hid):
         if hid == HK_TOGGLE:
@@ -156,8 +160,8 @@ class PetApp:
         return 1.25 if win32.user32.GetSystemMetrics(0) >= 2560 else 1.0
 
     def _icon_path(self):
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        path = os.path.join(root, "assets", "icon.ico")
+        """图标跟着包走（pip 安装后也在），缺了就现画一个。"""
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "icon.ico")
         if not os.path.exists(path):
             try:
                 os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -169,6 +173,23 @@ class PetApp:
     def _win_pos(self):
         b = self.brain
         return int(b.ax - self.ANCHOR[0]), int(b.ay - self.ANCHOR[1])
+
+    def _update_margins(self):
+        """猫的落脚点离屏幕边要留够距离，否则尾巴会被裁掉。"""
+        s = self.scale
+        self.brain.set_margins(80 * s + 4, 130 * s + 4, 212 * s + 6, 14 * s)
+
+    def _save_config(self):
+        """只回写自己改过的两项，别覆盖用户手改的台词和配置。"""
+        if not self.cfg_path or not self._cfg_dirty:
+            return
+        try:
+            disk = config.load(self.cfg_path)
+            disk["scale"] = self.scale
+            disk["theme"] = self.theme
+            config.save(disk, self.cfg_path)
+        except Exception:
+            self.log(traceback.format_exc())
 
     def log(self, msg):
         try:
@@ -211,6 +232,11 @@ class PetApp:
                 self._menu_pending = "tray"
             elif lp in (WM_LBUTTONUP, WM_LBUTTONDBLCLK):
                 self.toggle_visible()          # 点一下图标就开关，不用进菜单
+            return True
+        if msg == self._msg_taskbar:
+            # 资源管理器重启后托盘图标会消失，这里补回来
+            self.tray.readd()
+            self._update_tip()
             return True
         if msg == self._msg_toggle:
             self.toggle_visible()
@@ -261,9 +287,8 @@ class PetApp:
         br = self.brain
         return [
             ("摸摸头", CMD_PAT, False, True),
-            ("跟着鼠标走", CMD_FOLLOW, br.following, True),
             ("去睡觉" if br.mode != "sleep" else "叫醒它", CMD_SLEEP, False, True),
-            ("提醒我喝水", CMD_WATER, br.remind_on, True),
+            ("提醒我喝水", CMD_WATER, br.remind_on, br.remind_minutes > 0),
             None,
             ("换个地方待着", CMD_MOVE, False, True),
             ("小一点", CMD_SMALLER, False, self.scale > 0.62),
@@ -282,9 +307,8 @@ class PetApp:
         return [
             (self._toggle_label(), CMD_TOGGLE, False, True),
             None,
-            ("跟着鼠标走", CMD_FOLLOW, br.following, True),
             ("去睡觉" if br.mode != "sleep" else "叫醒它", CMD_SLEEP, False, True),
-            ("提醒我喝水", CMD_WATER, br.remind_on, True),
+            ("提醒我喝水", CMD_WATER, br.remind_on, br.remind_minutes > 0),
             ("鼠标穿透", CMD_THROUGH, self._is_through(), True),
             ("开机自启", CMD_AUTOSTART, win32.get_autostart(), True),
             None,
@@ -308,16 +332,11 @@ class PetApp:
         br = self.brain
         if cmd == CMD_PAT:
             br.on_click(now)
-        elif cmd == CMD_FOLLOW:
-            br.toggle_follow(now)
-            br.follow_walking = False
         elif cmd == CMD_SLEEP:
             br.sleep_now(now)
         elif cmd == CMD_WATER:
-            br.remind_on = not br.remind_on
-            br.next_remind = now + (self.cfg.get("water_reminder_minutes") or 45) * 60
-            br.say("每 %d 分钟提醒你喝水。" % self.cfg.get("water_reminder_minutes", 45)
-                   if br.remind_on else "那就不提醒了。", now)
+            on = br.set_reminder(now, not br.remind_on)
+            br.say("每 %d 分钟提醒你喝水。" % br.remind_minutes if on else "那就不提醒了。", now)
         elif cmd == CMD_MOVE:
             br.move_somewhere(now)
             self._check_bounds(force=True)
@@ -327,6 +346,7 @@ class PetApp:
             i = THEME_ORDER.index(self.theme) if self.theme in THEME_ORDER else 0
             self.theme = THEME_ORDER[(i + 1) % len(THEME_ORDER)]
             self.cfg["theme"] = self.theme
+            self._cfg_dirty = True
             self.bubble_cache.clear()
             self._scaled_cache.clear()
             br.say("换身新毛。", now)
@@ -375,7 +395,8 @@ class PetApp:
     def set_scale(self, v):
         self.scale = max(0.6, min(1.6, round(v, 2)))
         self.cfg["scale"] = self.scale
-        self.brain.set_scale(self.scale)
+        self._cfg_dirty = True
+        self._update_margins()
 
     # ------------------------------------------------------------ 每帧
     def tick(self):
@@ -416,7 +437,6 @@ class PetApp:
                            self.bounds.right, self.bounds.bottom):
             self.bounds = Bounds(*wa)
             self.brain.set_bounds(self.bounds)
-            self.brain.set_virtual(Bounds(*win32.virtual_screen()))
 
     def _drain_events(self):
         y_off = self.ANCHOR[1] - art.FEET * self.scale
@@ -487,10 +507,9 @@ class PetApp:
         state = br.mode
 
         if state == "walk":
-            sp = getattr(br, "speed", 0.0) or 0.0
-            self._walk_phase = (self._walk_phase + dt * (5.5 + min(3.0, sp / 90.0))) % 1.0
+            self._walk_phase = (self._walk_phase + dt * 5.5) % 1.0
             ph = self._walk_phase
-            dy = -abs(math.sin(ph * math.pi)) * (7.0 + min(3.0, sp / 120.0))
+            dy = -abs(math.sin(ph * math.pi)) * 7.0
             sy = 1.0 + 0.035 * math.sin(ph * math.pi * 2)
             tail = math.sin(t * 5.0)
         elif state == "happy":
@@ -594,11 +613,7 @@ class PetApp:
             self.tray.remove()
         except Exception:
             pass
-        try:
-            if self.cfg_path:
-                config.save(self.cfg, self.cfg_path)
-        except Exception:
-            pass
+        self._save_config()
         self.win.stop_timer()
         self.win.close()
 

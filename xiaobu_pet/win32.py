@@ -173,6 +173,7 @@ def _declare():
                                        ctypes.POINTER(c_void_p), c_void_p, wt.DWORD]
     gdi32.CreateCompatibleDC.restype = wt.HDC
     gdi32.CreateCompatibleDC.argtypes = [wt.HDC]
+    gdi32.DeleteObject.argtypes = [c_void_p]
     gdi32.SelectObject.restype = c_void_p
     gdi32.SelectObject.argtypes = [wt.HDC, c_void_p]
 
@@ -221,11 +222,6 @@ def work_area(hwnd=None):
     if r.right <= 0:
         return (0, 0, user32.GetSystemMetrics(0), user32.GetSystemMetrics(1))
     return (r.left, r.top, r.right, r.bottom)
-
-
-def virtual_screen():
-    return (user32.GetSystemMetrics(76), user32.GetSystemMetrics(77),
-            user32.GetSystemMetrics(78), user32.GetSystemMetrics(79))
 
 
 # 窗口类的 WndProc 在注册时就固定了，所以只注册一次、用一张表分发到实例。
@@ -292,9 +288,12 @@ class LayeredWindow:
         bmi.bmiHeader.biPlanes = 1
         bmi.bmiHeader.biBitCount = 32
         bmi.bmiHeader.biCompression = 0                 # BI_RGB
+        old = self.dib
         self.dib = gdi32.CreateDIBSection(self.hdc_screen, byref(bmi), 0,
                                           byref(self.bits), None, 0)
         gdi32.SelectObject(self.memdc, self.dib)
+        if old:
+            gdi32.DeleteObject(old)
         self._size = (w, h)
 
     # -- 呈现
@@ -407,6 +406,11 @@ class TrayIcon:
         self._added = ok
         return ok
 
+    def readd(self):
+        """资源管理器重启后托盘图标会消失，重新加一次。"""
+        self._added = False
+        return self.add()
+
     def set_tip(self, tip):
         self.tip = tip
         if self._added:
@@ -423,6 +427,14 @@ class TrayIcon:
 
 # ---------------------------------------------------------------- 单实例开关
 TOGGLE_MESSAGE_NAME = "XiaoBuPet_Toggle_v1"
+
+
+TASKBAR_CREATED_NAME = "TaskbarCreated"
+
+
+def taskbar_created_message():
+    """资源管理器重启时会向所有顶层窗口广播这条消息。"""
+    return user32.RegisterWindowMessageW(TASKBAR_CREATED_NAME) or 0
 
 
 def toggle_message():

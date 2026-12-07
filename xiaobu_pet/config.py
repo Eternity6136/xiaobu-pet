@@ -16,7 +16,6 @@ DEFAULTS: Dict[str, Any] = {
     "theme": "cream",            # cream | orange | black | gray
     "scale": 0.0,                # 0 = 按屏幕自动；0.6 ~ 1.6 之间有效
     # 行为
-    "follow": False,             # 一启动就跟着鼠标
     "click_through": False,      # 一启动就完全穿透（只能从托盘关掉）
     "sleep_after_seconds": 150,  # 鼠标静止多久开始打盹
     "chat_interval_minutes": [7, 13],
@@ -38,8 +37,6 @@ DEFAULTS: Dict[str, Any] = {
         "jump": ["喵！", "跳一个！", "看我的！"],
         "wake": ["唔……我睡着了？", "叫我干嘛～", "醒了醒了。"],
         "water": ["起来走两步，喝口水吧～", "该喝水了，别硬扛。", "眼睛歇一下，看远处十秒。"],
-        "follow_on": ["好，我跟着你。"],
-        "follow_off": ["那我在这儿等你。"],
         "move": ["这儿不错。"],
         "sleep": ["睡一会儿……"],
     },

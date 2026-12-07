@@ -22,7 +22,6 @@ def build_parser():
     p.add_argument("-s", "--scale", type=float, default=0.0, help="缩放 0.6~1.6，默认按屏幕自动")
     p.add_argument("-t", "--theme", default=None,
                    choices=["cream", "orange", "black", "gray"], help="毛色")
-    p.add_argument("--follow", action="store_true", help="启动就跟着鼠标")
     p.add_argument("--click-through", action="store_true", help="启动就完全穿透鼠标")
     p.add_argument("--no-tray", action="store_true", help="不创建托盘图标")
     p.add_argument("--toggle", action="store_true",
@@ -71,8 +70,6 @@ def main(argv=None):
         cfg["theme"] = args.theme
     if args.scale:
         cfg["scale"] = args.scale
-    if args.follow:
-        cfg["follow"] = True
     if args.click_through:
         cfg["click_through"] = True
     if args.no_tray:

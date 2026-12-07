@@ -10,10 +10,7 @@ drawn procedurally with Pillow, so the whole project is ~1500 lines of Python an
 ## 它能干什么
 
 - **透明置顶**：逐像素 alpha 的分层窗口，边缘柔和，透明处**不挡鼠标点击**
-- **会看你**：眼珠跟着鼠标转；鼠标靠近会盯着你
-- **会跟着你**：菜单里打开「跟着鼠标走」，它会绕到光标左上方小跑过来 ——
-  上下左右都能跟、跨显示器也追得过去；靠近就停、拉远了才追（带死区，不抖不动），
-  速度随距离自适应，不会贴上来挡住你要点的东西
+- **会看你**：眼珠跟着鼠标转，鼠标靠近就盯着你
 - **能摸**：单击摸头冒爱心；鼠标在头顶停 1 秒也会自动呼噜
 - **能拎**：按住拖动，它会歪着被拎走，松手落地
 - **会偷懒**：闲置 2.5 分钟自己打盹冒 `z`，动一下鼠标就醒
@@ -80,7 +77,6 @@ python -m xiaobu_pet --status   # 看看它在不在
 | --- | --- | --- |
 | `theme` | `"cream"` | 毛色：`cream` / `orange` / `black` / `gray` |
 | `scale` | `0` | 缩放，0 = 按屏幕自动（2K 以上自动放大） |
-| `follow` | `false` | 启动就跟着鼠标 |
 | `click_through` | `false` | 启动就完全穿透 |
 | `sleep_after_seconds` | `150` | 鼠标静止多久开始打盹 |
 | `chat_interval_minutes` | `[7, 13]` | 随机搭话的间隔区间 |
@@ -130,7 +126,7 @@ xiaobu_pet/
 
 ```bash
 pip install -e ".[dev]"
-python -m unittest discover -s tests -v     # 27 个用例，全部离屏运行
+python -m unittest discover -s tests -v     # 28 个用例，全部离屏运行
 python tools/preview.py                     # 重新生成 docs/preview.png
 python tools/bench.py                       # 跑分：每帧耗时 + 内存
 ```
@@ -142,7 +138,7 @@ python tools/bench.py                       # 跑分：每帧耗时 + 内存
 
 ```bash
 pip install pyinstaller
-pyinstaller -F -w -n xiaobu-pet --icon assets/icon.ico -m xiaobu_pet
+pyinstaller -F -w -n xiaobu-pet --icon xiaobu_pet/assets/icon.ico -m xiaobu_pet
 ```
 
 ## 一些实现上的选择

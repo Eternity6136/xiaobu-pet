@@ -33,3 +33,6 @@ xiaobu-pet = "xiaobu_pet.cli:main"
 
 [tool.setuptools]
 packages = ["xiaobu_pet"]
+
+[tool.setuptools.package-data]
+xiaobu_pet = ["assets/*.ico"]

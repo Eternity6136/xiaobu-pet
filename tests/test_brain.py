@@ -43,11 +43,23 @@ class TestIdle(unittest.TestCase):
         self.assertNotEqual(b.mode, "sleep")
 
     def test_stays_inside_bounds(self):
+        """不能出屏，而且要按精灵实际外扩留白（否则尾巴会被裁掉）。"""
         b = make(start=(5, 1100))
         run(b, 60, cursor=(900, 500))
-        self.assertGreaterEqual(b.ax, SCREEN.left + 40)
-        self.assertLessEqual(b.ax, SCREEN.right - 40)
-        self.assertLessEqual(b.ay, SCREEN.bottom + 4)
+        self.assertGreaterEqual(b.ax, SCREEN.left + b.ml)
+        self.assertLessEqual(b.ax, SCREEN.right - b.mr)
+        self.assertLessEqual(b.ay, SCREEN.bottom + b.mb)
+
+    def test_wander_target_is_reachable(self):
+        """目标点必须落在能站稳的区间里，否则会贴着屏幕边一直原地走。"""
+        for _ in range(60):
+            b = make(start=(1900, 1000))
+            b.next_wander = 0
+            run(b, 3, cursor=(900, 500))
+            if b.mode == "walk":
+                lo, hi = b._reachable_x()
+                self.assertGreaterEqual(b.target_x, lo - 0.001)
+                self.assertLessEqual(b.target_x, hi + 0.001)
 
 
 class TestInteract(unittest.TestCase):
@@ -98,50 +110,6 @@ class TestInteract(unittest.TestCase):
         self.assertEqual(b.mode, "happy")
 
 
-class TestFollow(unittest.TestCase):
-    def test_follows_cursor(self):
-        b = make({"follow": True}, start=(300, 1000))
-        b.tick(T0 + 0.1, (1500, 500), 0.1)
-        x0 = b.ax
-        run(b, 2.0, cursor=(1500, 500))
-        self.assertGreater(b.ax, x0 + 50)
-
-    def test_follows_vertically_too(self):
-        b = make({"follow": True}, start=(900, 1000))
-        run(b, 2.0, cursor=(900, 400))
-        self.assertLess(b.ay, 1000 - 50, "应该往上追，而不是只左右滑动")
-
-    def test_stops_beside_cursor_not_on_it(self):
-        b = make({"follow": True}, start=(300, 1000))
-        cursor = (1500, 500)
-        run(b, 8.0, cursor=cursor)
-        tx, ty = b.follow_target(cursor)
-        import math
-        self.assertLessEqual(math.hypot(b.ax - tx, b.ay - ty), b.follow_stop() + 25)
-        self.assertGreater(abs(b.ax - cursor[0]), 80, "别贴到光标上挡住点击")
-
-    def test_dead_zone_does_not_jitter(self):
-        b = make({"follow": True}, start=(900, 1000))
-        run(b, 4.0, cursor=(900, 900))
-        self.assertEqual(b.mode, "idle")
-        x0, y0 = b.ax, b.ay
-        for i in range(20):
-            b.tick(b.now + 0.1, (906, 906), 0.1)
-        self.assertEqual((b.ax, b.ay), (x0, y0), "光标小幅晃动时不该跟着抖")
-
-    def test_follow_crosses_monitors(self):
-        b = make({"follow": True}, start=(1500, 1000))
-        b.set_virtual(Bounds(0, 0, 3840, 1040))
-        run(b, 8.0, cursor=(3000, 700))
-        self.assertGreater(b.ax, 1920, "第二块屏也要追得过去")
-
-    def test_follow_speed_is_capped(self):
-        b = make({"follow": True}, start=(200, 1000))
-        b.tick(T0, (2000, 500), 0.1)
-        b.tick(T0 + 0.1, (2000, 500), 0.1)
-        self.assertLessEqual(b.speed, Brain.FOLLOW_MAX + 0.001)
-
-
 class TestReminders(unittest.TestCase):
     def test_water_reminder_fires(self):
         b = make({"water_reminder_minutes": 1})
@@ -158,6 +126,18 @@ class TestReminders(unittest.TestCase):
     def test_water_reminder_can_be_disabled(self):
         b = make({"water_reminder_minutes": 0})
         self.assertFalse(b.remind_on)
+
+    def test_zero_interval_cannot_be_enabled_by_toggle(self):
+        """间隔 0 时点菜单不该变成“每帧提醒”。"""
+        b = make({"water_reminder_minutes": 0})
+        self.assertFalse(b.set_reminder(T0, True))
+        self.assertFalse(b.remind_on)
+
+    def test_toggle_reschedules_from_now(self):
+        b = make({"water_reminder_minutes": 30})
+        b.remind_on = False
+        self.assertTrue(b.set_reminder(T0 + 100, True))
+        self.assertAlmostEqual(b.next_remind, T0 + 100 + 30 * 60)
 
 
 class TestNight(unittest.TestCase):
