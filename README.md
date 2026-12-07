@@ -15,6 +15,7 @@ drawn procedurally with Pillow — no sprite sheets, just over 2k lines of Pytho
 - **能拎**：按住拖动，它会歪着被拎走，松手落地
 - **会偷懒**：闲置 2.5 分钟自己打盹冒 `z`，动一下鼠标就醒
 - **会管你**：每 45 分钟提醒喝水、深夜劝你睡觉（都可以关）
+- **能陪你专注**：右键「开始专注」，番茄钟跑起来脚下有个进度环，到点冒爱心喊你休息
 - **不挡路**：托盘菜单里一键「鼠标穿透」，它就变成纯装饰
 - **能换装**：奶油橘 / 深橘 / 黑猫 / 灰猫四套毛色，滚轮或菜单缩放 0.6~1.6 倍
 
@@ -56,7 +57,7 @@ python -m xiaobu_pet --status   # 看看它在不在
 | 左键双击 | 原地跳一下 |
 | 按住拖动 | 把猫拎走，松手落地 |
 | 鼠标停在头顶 1 秒 | 自动呼噜（25 秒冷却） |
-| 右键点猫 | 猫的菜单（跟谁走、睡觉、喝水提醒、换毛色…） |
+| 右键点猫 | 猫的菜单（番茄钟、喝水提醒、换形象、换毛色、穿透…） |
 | **`Ctrl+Alt+P`** | **一键开关（显示 / 隐藏）**，全局生效，不用切窗口 |
 | **`Ctrl+Alt+O`** | **鼠标穿透开关**（开了之后点不到猫，用这个或托盘图标关掉） |
 | **`Ctrl+Alt+Q`** | **一键退出** |
@@ -82,6 +83,8 @@ python -m xiaobu_pet --status   # 看看它在不在
 | `chat_interval_minutes` | `[7, 13]` | 随机搭话的间隔区间 |
 | `water_reminder_minutes` | `45` | 喝水提醒间隔，`0` 关闭 |
 | `night` | `{"start": 23, "end": 5}` | 夜间时段只说“早点睡” |
+| `pomodoro` | `{"focus_minutes": 25, "break_minutes": 5, "auto_break": true}` | 番茄钟时长与是否自动进休息 |
+| `skin` | `""` | 自定义形象名（`skins/` 里的），空 = 手绘版 |
 | `hotkeys` | `{"toggle": "Ctrl+Alt+P", "quit": "Ctrl+Alt+Q", "through": "Ctrl+Alt+O"}` | 全局快捷键，必须带修饰键；留空则关闭 |
 | `lines` | 见文件 | 所有台词，按场景分组，随便改 |
 
@@ -99,7 +102,19 @@ python -m xiaobu_pet --status   # 看看它在不在
 
 ## 换形象
 
-猫的每一根线都是代码画的，改配色只要动 `xiaobu_pet/art.py` 顶部的 `THEMES`：
+**换成自己的图**：把 PNG 丢进 `skins/`，然后右键 →「换个形象」里选它。
+
+| 单图 | 分状态 |
+| --- | --- |
+| `skins/我的猫.png` | `skins/我的猫/idle.png`、`happy.png`、`sleep.png`、`drag.png` |
+
+- 自动裁透明边、等比缩放到 200×205 以内、脚底对齐、水平居中，所以什么样比例的图都能用
+- 分状态时缺哪张就拿 `idle.png` 顶替；只有一张图也能玩（会借用通用的挤压/摆动/倾斜动画）
+- 仓库里带了个示例 `skins/示例兔子.png`（就是上图那只），可以直接试
+
+![sample skin](docs/sample_skin.png)
+
+**改手绘猫的配色**：猫的每一根线都是代码画的，动 `xiaobu_pet/art.py` 顶部的 `THEMES`：
 
 ```python
 "black": dict(fur=(98, 94, 104), fur_dk=(76, 72, 82), cream=(232, 228, 236),
@@ -117,6 +132,7 @@ python -m xiaobu_pet --status   # 看看它在不在
 ```
 xiaobu_pet/
 ├── art.py      画画：猫、气泡、爱心、托盘图标（3 倍超采样 + LRU 缓存）
+├── skin.py     自定义形象：归一化 PNG、按状态取图、算屏幕留白
 ├── brain.py    行为：纯逻辑状态机，不碰窗口，可直接单测
 ├── win32.py    Win32 封装：分层窗口、原生菜单、托盘、开机自启
 ├── app.py      粘合：窗口 + 渲染 + 鼠标交互
@@ -126,7 +142,7 @@ xiaobu_pet/
 
 ```bash
 pip install -e ".[dev]"
-python -m unittest discover -s tests -v     # 28 个用例，全部离屏运行
+python -m unittest discover -s tests -v     # 40 个用例，全部离屏运行
 python tools/preview.py                     # 重新生成 docs/preview.png
 python tools/bench.py                       # 跑分：每帧耗时 + 内存
 ```
@@ -148,6 +164,8 @@ pyinstaller -F -w -n xiaobu-pet --icon xiaobu_pet/assets/icon.ico -m xiaobu_pet
 - **分层窗口而不是 `-transparentcolor`**：颜色键透明会在边缘留一圈彩边，逐像素 alpha 才干净。
 - **半透明细节走独立图层**：直接往 RGBA 上画半透明颜色是“替换”而不是“混合”，深色壁纸上会变成洞。
 - **bob 用贴图位移**：上下浮动不进精灵缓存键，缓存命中率才撑得住。
+- **自定义形象走同一套锚点**：不管图多大，都归一化到「脚底对齐、水平居中」的 240×220 画布，
+  气泡、留白、拖动这些逻辑一行都不用改。
 
 ## 平台
 

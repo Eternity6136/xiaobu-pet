@@ -15,6 +15,49 @@ MODES = ("idle", "walk", "happy", "sleep", "drag")
 
 
 @dataclass
+class Pomodoro:
+    """番茄钟：专注 N 分钟 → 休息 M 分钟。纯计时，不碰界面。"""
+    focus_minutes: float = 25.0
+    break_minutes: float = 5.0
+    auto_break: bool = True
+    phase: str = "off"          # off | focus | break
+    ends_at: float = 0.0
+    total: float = 0.0
+
+    def start(self, now, phase="focus"):
+        self.phase = phase
+        self.total = max(1.0, (self.focus_minutes if phase == "focus"
+                               else self.break_minutes) * 60.0)
+        self.ends_at = now + self.total
+
+    def stop(self):
+        self.phase = "off"
+        self.ends_at = 0.0
+        self.total = 0.0
+
+    def remaining(self, now):
+        return max(0.0, self.ends_at - now) if self.phase != "off" else 0.0
+
+    def progress(self, now):
+        if self.phase == "off" or self.total <= 0:
+            return 0.0
+        return max(0.0, min(1.0, 1.0 - self.remaining(now) / self.total))
+
+    def tick(self, now):
+        """到点返回 focus_done / break_done，否则 None。"""
+        if self.phase == "off" or now < self.ends_at:
+            return None
+        if self.phase == "focus":
+            if self.auto_break:
+                self.start(now, "break")
+            else:
+                self.stop()
+            return "focus_done"
+        self.stop()
+        return "break_done"
+
+
+@dataclass
 class Bounds:
     left: float
     top: float
@@ -68,6 +111,10 @@ class Brain:
         self.jump_t0: Optional[float] = None
         self.events: List[Tuple[str, int]] = []
         self.zzz_due = 0.0
+        p = cfg.get("pomodoro") or {}
+        self.pomo = Pomodoro(float(p.get("focus_minutes", 25) or 25),
+                             float(p.get("break_minutes", 5) or 5),
+                             bool(p.get("auto_break", True)))
         self.set_margins(*self.MARGIN)
 
     # ------------------------------------------------------------ 工具
@@ -185,6 +232,20 @@ class Brain:
         self.say(self.pick("sleep"), now)
         return True
 
+    @property
+    def focusing(self):
+        return self.pomo.phase == "focus"
+
+    def toggle_pomodoro(self, now):
+        """开始专注 / 中途叫停。返回新的 phase。"""
+        if self.pomo.phase != "off":
+            self.pomo.stop()
+            self.say("番茄钟停了。", now)
+            return "off"
+        self.pomo.start(now, "focus")
+        self.say("专注 %d 分钟，我陪你。" % int(self.pomo.focus_minutes), now)
+        return self.pomo.phase
+
     def set_reminder(self, now, on):
         """开/关喝水提醒。配置里间隔为 0 时视为关闭，返回实际状态。"""
         self.remind_on = bool(on) and self.remind_minutes > 0
@@ -236,13 +297,24 @@ class Brain:
                 else:
                     self.ax += (self.WALK_SPEED if self.target_x > self.ax
                                 else -self.WALK_SPEED) * dt
-            elif now > self.next_wander:
+            elif now > self.next_wander and not self.focusing:
                 lo, hi = self._reachable_x()
                 self.target_x = min(max(self.ax + self.rng.uniform(-190, 190), lo), hi)
                 if abs(self.target_x - self.ax) < 40:
                     self.next_wander = now + self.rng.uniform(5, 9)
                 else:
                     self._set_mode("walk", now)
+
+        # 番茄钟
+        ev = self.pomo.tick(now)
+        if ev == "focus_done":
+            self._set_mode("happy", now)
+            self._emit("hearts", 5)
+            self.say(("专注结束！休息 %d 分钟。" % int(self.pomo.break_minutes))
+                     if self.pomo.phase == "break" else "专注结束！", now)
+        elif ev == "break_done":
+            self._set_mode("happy", now)
+            self.say("休息好了，继续。", now)
 
         # 眨眼 / 抖耳朵
         if now > self.blink_at:
@@ -260,7 +332,7 @@ class Brain:
             self.say(self.pick("water"), now)
 
         # 随口搭话
-        if now > self.next_chat and self.mode != "sleep":
+        if now > self.next_chat and self.mode != "sleep" and not self.focusing:
             self.next_chat = now + self.rng.uniform(*self.chat_range)
             self.say(self.pick("night") if self.is_night(now) else self.pick("idle"), now)
 

@@ -21,6 +21,8 @@ DEFAULTS: Dict[str, Any] = {
     "chat_interval_minutes": [7, 13],
     "water_reminder_minutes": 45,   # 0 = 关
     "night": {"start": 23, "end": 5},  # 夜间时段：不随机搭话，只说“早点睡”
+    "skin": "",                   # skins/ 里的名字，空 = 手绘版
+    "pomodoro": {"focus_minutes": 25, "break_minutes": 5, "auto_break": True},
     # 外观杂项
     "tray": True,
     "autostart": False,

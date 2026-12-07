@@ -8,9 +8,9 @@ import os
 import time
 import traceback
 
-from PIL import Image, ImageGrab
+from PIL import Image, ImageDraw, ImageGrab
 
-from . import art, config, win32
+from . import art, config, skin as skinmod, win32
 from .brain import Bounds, Brain
 
 WM_DESTROY, WM_PAINT, WM_TIMER = 0x0002, 0x000F, 0x0113
@@ -22,11 +22,22 @@ WM_CLOSE = 0x0010
 CMD_PAT, CMD_SLEEP, CMD_WATER = 100, 102, 103
 CMD_MOVE, CMD_SMALLER, CMD_BIGGER, CMD_THEME = 104, 105, 106, 107
 CMD_THROUGH, CMD_AUTOSTART, CMD_QUIT, CMD_TOGGLE = 108, 109, 110, 111
+CMD_POMO, CMD_SKIN, CMD_SKIN_DIR = 112, 113, 114
 
 # 热键 id
 HK_TOGGLE, HK_QUIT, HK_THROUGH = 1, 2, 3
 
 THEME_ORDER = ["cream", "orange", "black", "gray"]
+
+SKIN_README = """把 PNG 丢进这个文件夹，就能换掉小猫的形象。
+
+单图：  我的猫.png
+分状态：我的猫/idle.png  happy.png  sleep.png  drag.png
+
+- 图片会自动裁掉透明边、等比缩放、脚底对齐
+- 分状态时缺哪张就用 idle.png 顶替
+- 放好后在猫身上右键 →「换个形象」里选
+"""
 
 
 class PetApp:
@@ -71,7 +82,9 @@ class PetApp:
         self.bounds = Bounds(*wa)
         start = (wa[2] - 240, wa[3] - 26)
         self.brain = Brain(cfg, self.bounds, start, now=time.time())
-        self._update_margins()
+        self.skin = None
+        self.skin_name = ""
+        self._apply_skin(cfg.get("skin") or "", quiet=True)
         self.brain.greet()
 
         self.win = win32.LayeredWindow("小布猫", self.CW, self.CH,
@@ -174,10 +187,78 @@ class PetApp:
         b = self.brain
         return int(b.ax - self.ANCHOR[0]), int(b.ay - self.ANCHOR[1])
 
+    def _base_dir(self):
+        return os.path.dirname(os.path.abspath(self.cfg_path or config.default_path()))
+
+    def _pomo_label(self):
+        pomo = self.brain.pomo
+        if pomo.phase == "off":
+            return "开始专注（%d 分钟）" % int(pomo.focus_minutes)
+        left = int(pomo.remaining(time.time()))
+        tag = "专注中" if pomo.phase == "focus" else "休息中"
+        return "%s %02d:%02d（点此停止）" % (tag, left // 60, left % 60)
+
+    def _resolve_skin(self, spec):
+        if os.path.isabs(spec) and os.path.exists(spec):
+            return spec, os.path.splitext(os.path.basename(spec.rstrip("\\/")))[0]
+        for name, path in skinmod.scan(self._base_dir()):
+            if name == spec:
+                return path, name
+        p = os.path.join(self._base_dir(), spec)
+        if os.path.exists(p):
+            return p, os.path.splitext(spec)[0]
+        return None, spec
+
+    def _apply_skin(self, spec, quiet=False):
+        """spec 为空 = 手绘版；否则是 skins/ 里的名字或一个路径。"""
+        self.skin = None
+        self.skin_name = ""
+        self.cfg["skin"] = ""
+        if spec:
+            path, name = self._resolve_skin(spec)
+            if path:
+                sk = skinmod.Skin(path, name)
+                if sk.ok:
+                    self.skin, self.skin_name = sk, name
+                    self.cfg["skin"] = name
+                elif not quiet:
+                    self.brain.say("这个形象用不了：%s" % (sk.error or "原因不明"))
+                    self.log("skin failed: %s (%s)" % (path, sk.error))
+            elif not quiet:
+                self.brain.say("没找到形象「%s」" % spec)
+        self._scaled_cache.clear()
+        self._update_margins()
+        if not quiet:
+            self._cfg_dirty = True
+
+    def _cycle_skin(self):
+        names = [""] + [n for n, _ in skinmod.scan(self._base_dir())]
+        cur = self.cfg.get("skin") or ""
+        i = names.index(cur) if cur in names else 0
+        self._apply_skin(names[(i + 1) % len(names)])
+        self.brain.say("换成%s了。" % (self.skin_name or "手绘版"))
+
+    def _open_skins_dir(self):
+        d = skinmod.skins_dir(self._base_dir())
+        try:
+            os.makedirs(d, exist_ok=True)
+            readme = os.path.join(d, "说明.txt")
+            if not os.path.exists(readme):
+                with open(readme, "w", encoding="utf-8") as f:
+                    f.write(SKIN_README)
+            os.startfile(d)
+        except Exception:
+            self.log(traceback.format_exc())
+            self.brain.say("打不开形象文件夹。")
+
     def _update_margins(self):
         """猫的落脚点离屏幕边要留够距离，否则尾巴会被裁掉。"""
         s = self.scale
-        self.brain.set_margins(80 * s + 4, 130 * s + 4, 212 * s + 6, 14 * s)
+        if self.skin and self.skin.ok:
+            l, r, t, b = self.skin.margins()
+            self.brain.set_margins(l * s + 4, r * s + 4, t * s + 6, b * s)
+        else:
+            self.brain.set_margins(80 * s + 4, 130 * s + 4, 212 * s + 6, 14 * s)
 
     def _save_config(self):
         """只回写自己改过的两项，别覆盖用户手改的台词和配置。"""
@@ -187,6 +268,7 @@ class PetApp:
             disk = config.load(self.cfg_path)
             disk["scale"] = self.scale
             disk["theme"] = self.theme
+            disk["skin"] = self.cfg.get("skin") or ""
             config.save(disk, self.cfg_path)
         except Exception:
             self.log(traceback.format_exc())
@@ -295,6 +377,11 @@ class PetApp:
             ("大一点", CMD_BIGGER, False, self.scale < 1.58),
             ("换个毛色", CMD_THEME, False, True),
             None,
+            (self._pomo_label(), CMD_POMO, self.brain.pomo.phase != "off", True),
+            ("换个形象" + ("：" + self.skin_name if self.skin_name else "：手绘版"),
+             CMD_SKIN, False, True),
+            ("打开形象文件夹", CMD_SKIN_DIR, False, True),
+            None,
             ("鼠标穿透" + self._hk_hint(self.hotkey_through), CMD_THROUGH,
              self._is_through(), True),
             ("开机自启", CMD_AUTOSTART, win32.get_autostart(), True),
@@ -350,6 +437,12 @@ class PetApp:
             self.bubble_cache.clear()
             self._scaled_cache.clear()
             br.say("换身新毛。", now)
+        elif cmd == CMD_POMO:
+            br.toggle_pomodoro(now)
+        elif cmd == CMD_SKIN:
+            self._cycle_skin()
+        elif cmd == CMD_SKIN_DIR:
+            self._open_skins_dir()
         elif cmd == CMD_THROUGH:
             self._set_through(not self._is_through())
         elif cmd == CMD_AUTOSTART:
@@ -548,13 +641,31 @@ class PetApp:
         if now < br.ear_until:
             ear = 0.5 + 0.5 * math.cos((br.ear_until - now) * 40.0)
 
-        sprite = self.cat.get(state=state, theme=self.theme, eye=look, blink=blink,
-                              tail=tail, ear=ear, dy=0.0, sx=sx, sy=sy, rot=rot)
+        if self.skin and self.skin.ok:
+            sprite = self.skin.get(state, sx=sx, sy=sy, rot=rot)
+        else:
+            sprite = self.cat.get(state=state, theme=self.theme, eye=look, blink=blink,
+                                  tail=tail, ear=ear, dy=0.0, sx=sx, sy=sy, rot=rot)
         if abs(s - 1.0) > 0.01:
             sprite = self._scaled(sprite, s)
 
         frame = self._canvas
         frame.paste((0, 0, 0, 0), self._bbox)      # 只清上一帧画过的地方
+
+        # 番茄钟进度环画在脚底下，先画再贴猫，才像踩着它
+        pomo = br.pomo
+        if pomo.phase != "off":
+            cx, cy = self.ANCHOR[0], self.ANCHOR[1] - 10
+            rx, ry = 94 * s, 26 * s
+            box = (cx - rx, cy - ry, cx + rx, cy + ry)
+            w = max(3, int(3 * s))
+            color = ((226, 96, 82, 215) if pomo.phase == "focus"
+                     else (92, 172, 120, 205))
+            dd = ImageDraw.Draw(frame)
+            # 底槽用中性灰，深色和浅色壁纸上都看得见；进度从 12 点方向顺时针走
+            dd.ellipse(box, outline=(132, 128, 138, 120), width=w)
+            dd.arc(box, 270, 270 + 360 * pomo.progress(now), fill=color, width=w)
+
         frame.alpha_composite(sprite, (x_off, int(y_off + dy)))
 
         if br.bubble:

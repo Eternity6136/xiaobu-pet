@@ -24,6 +24,7 @@ def build_parser():
                    choices=["cream", "orange", "black", "gray"], help="毛色")
     p.add_argument("--click-through", action="store_true", help="启动就完全穿透鼠标")
     p.add_argument("--no-tray", action="store_true", help="不创建托盘图标")
+    p.add_argument("--skin", default=None, help="自定义形象：skins/ 里的名字，或图片路径")
     p.add_argument("--toggle", action="store_true",
                    help="开/关正在运行的小猫（没在跑就直接启动）")
     p.add_argument("--status", action="store_true", help="看看它现在有没有在跑")
@@ -74,6 +75,8 @@ def main(argv=None):
         cfg["click_through"] = True
     if args.no_tray:
         cfg["tray"] = False
+    if args.skin is not None:
+        cfg["skin"] = args.skin
     if cfg.get("click_through") and not cfg.get("tray", True):
         cfg["tray"] = True                       # 穿透后总得留个出口
 
