@@ -24,7 +24,7 @@ CMD_MOVE, CMD_SMALLER, CMD_BIGGER, CMD_THEME = 104, 105, 106, 107
 CMD_THROUGH, CMD_AUTOSTART, CMD_QUIT, CMD_TOGGLE = 108, 109, 110, 111
 
 # 热键 id
-HK_TOGGLE, HK_QUIT = 1, 2
+HK_TOGGLE, HK_QUIT, HK_THROUGH = 1, 2, 3
 
 THEME_ORDER = ["cream", "orange", "black", "gray"]
 
@@ -95,11 +95,14 @@ class PetApp:
         hk = self.cfg.get("hotkeys") or {}
         self.hotkey_toggle = hk.get("toggle") or ""
         self.hotkey_quit = hk.get("quit") or ""
+        self.hotkey_through = hk.get("through") or ""
         self.hk_ok = {
             "toggle": bool(self.hotkey_toggle) and
             win32.register_hotkey(self.win.hwnd, HK_TOGGLE, self.hotkey_toggle),
             "quit": bool(self.hotkey_quit) and
             win32.register_hotkey(self.win.hwnd, HK_QUIT, self.hotkey_quit),
+            "through": bool(self.hotkey_through) and
+            win32.register_hotkey(self.win.hwnd, HK_THROUGH, self.hotkey_through),
         }
         if self.hotkey_toggle and not self.hk_ok["toggle"]:
             for alt in self.FALLBACK_TOGGLES:
@@ -114,12 +117,21 @@ class PetApp:
             else:
                 self.brain.say("快捷键被占用了，双击桌面「开关小猫」也能开关。")
                 self.log("hotkey busy, no fallback: %s" % self.hotkey_toggle)
+        if self.hotkey_quit and not self.hk_ok["quit"]:
+            for alt in ("Ctrl+Alt+F10", "Ctrl+Shift+Alt+Q"):
+                if win32.register_hotkey(self.win.hwnd, HK_QUIT, alt):
+                    self.log("quit hotkey busy: %s -> %s" % (self.hotkey_quit, alt))
+                    self.hotkey_quit = alt
+                    self.hk_ok["quit"] = True
+                    break
 
     def _on_hotkey(self, hid):
         if hid == HK_TOGGLE:
             self.toggle_visible()
         elif hid == HK_QUIT:
             self.shutdown()
+        elif hid == HK_THROUGH:
+            self._set_through(not self._is_through())
 
     def _hk_hint(self, spec):
         return "    " + spec if spec else ""
@@ -255,7 +267,8 @@ class PetApp:
             ("大一点", CMD_BIGGER, False, self.scale < 1.58),
             ("换个毛色", CMD_THEME, False, True),
             None,
-            ("鼠标穿透（只能从托盘恢复）", CMD_THROUGH, self._is_through(), True),
+            ("鼠标穿透" + self._hk_hint(self.hotkey_through), CMD_THROUGH,
+             self._is_through(), True),
             ("开机自启", CMD_AUTOSTART, win32.get_autostart(), True),
             None,
             ("退出" + self._hk_hint(self.hotkey_quit), CMD_QUIT, False, True),
@@ -323,16 +336,23 @@ class PetApp:
         elif cmd == CMD_QUIT:
             self.shutdown()
 
-    def _set_through(self, on):
+    def _set_through(self, on, hint=True):
         self.win.set_click_through(on)
-        self.cfg["click_through"] = on
         if on and not self.tray._added:
             self.tray.add()
         self._update_tip()
+        if hint:
+            if on:
+                self.brain.say("穿透了：%s 恢复，或右键托盘图标。"
+                               % (self.hotkey_through or "再点一次菜单"), secs=8)
+            else:
+                self.brain.say("又能摸到我了。")
 
     def _sync_click_through(self):
         if self.cfg.get("click_through"):
-            self._set_through(True)
+            self._set_through(True, hint=False)
+            self.brain.say("当前是穿透模式，%s 可以恢复。"
+                           % (self.hotkey_through or "从托盘菜单点一下"))
 
     def toggle_visible(self):
         now = time.time()
@@ -560,7 +580,7 @@ class PetApp:
     def shutdown(self):
         self.log("退出 pid=%d" % os.getpid())
         if self.win.hwnd:
-            for hid in (HK_TOGGLE, HK_QUIT):
+            for hid in (HK_TOGGLE, HK_QUIT, HK_THROUGH):
                 win32.unregister_hotkey(self.win.hwnd, hid)
         try:
             self.tray.remove()

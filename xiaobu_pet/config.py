@@ -26,7 +26,7 @@ DEFAULTS: Dict[str, Any] = {
     "tray": True,
     "autostart": False,
     # 全局快捷键：至少带一个修饰键；留空 = 不注册
-    "hotkeys": {"toggle": "Ctrl+Alt+P", "quit": "Ctrl+Alt+Q"},
+    "hotkeys": {"toggle": "Ctrl+Alt+P", "quit": "Ctrl+Alt+Q", "through": "Ctrl+Alt+O"},
     "greet": "你好呀，我是小布猫。",
     # 台词（想改成什么都行，随机挑一句）
     "lines": {
