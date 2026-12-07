@@ -12,3 +12,7 @@ pet.log
 selftest.txt
 selftest_screen.png
 *.spec
+
+# 用户自己放的形象不进版本库（示例除外）
+skins/*
+!skins/示例兔子.png
