@@ -152,13 +152,14 @@ Windows 11 默认把新图标折叠进任务栏的 `︿` 里。去 *设置 → �
 穿透状态**不会**写进配置，重启也会自动恢复。
 
 **双击桌面开关闪一下就没了 / 提示 `cannot import xiaobu_pet`？**
-说明这个 Python 里没装包。先跑一次：
+说明这个 Python 里没装包。进到项目目录，装一次：
 
 ```bash
-python -m pip install -e "C://Users//HP//WorkBuddy//2026-12-06-20-19-27//xiaobu-pet"
+cd <你的项目目录>
+python -m pip install -e .
 ```
 
-（换成你自己的路径。装一次就行，之后在任何目录都能用 `python -m xiaobu_pet`。）
+装完在任何目录都能用 `python -m xiaobu_pet`，桌面开关也就找到了。
 
 **换了形象却显示成一个方块？**
 这张图没有透明背景。桌面挂件是逐像素透明的，不透明的地方就是实心方块。
@@ -171,6 +172,10 @@ python -m pip install -e "C://Users//HP//WorkBuddy//2026-12-06-20-19-27//xiaobu-
 **怎么让它安静待着、别到处走？**
 把 `sleep_after_seconds` 调小（比如 `30`），鼠标一停它就打盹，不再溜达。
 不想被打扰还可以把 `water_reminder_minutes` 设成 `0` 关掉喝水提醒。
+
+**能不能别乱说话？**
+把 `chat_interval_minutes` 调大，比如 `[600, 600]` 就是十小时才自言自语一句；
+你点它、摸它时的回应不受影响。
 
 **能开两只吗？**
 不能，单实例。第二只会直接退出（控制台里提示「小布猫已经在跑了」）。
