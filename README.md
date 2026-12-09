@@ -1,5 +1,9 @@
 # 小布猫 · xiaobu-pet
 
+[![CI](https://github.com/Eternity6136/xiaobu-pet/actions/workflows/ci.yml/badge.svg)](https://github.com/Eternity6136/xiaobu-pet/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](pyproject.toml)
+
 > 一只住在 Windows 桌面上的透明小猫。纯 Python + Pillow 手绘，没有一张精灵图，装完就能跑。
 
 A tiny transparent desktop cat for Windows. The cat, the bubbles, the hearts and even the tray icon are
@@ -161,7 +165,8 @@ pyinstaller -F -w -n xiaobu-pet --icon xiaobu_pet/assets/icon.ico -m xiaobu_pet
 ## 一些实现上的选择
 
 - **不用 Electron**：一个桌面挂件不值得吃掉 200 MB 内存。
-- **没有图片素材**：整只猫是 Pillow 画出来的，换毛色只是换一组 RGB，仓库里没有一个 PNG。
+- **没有精灵图**：整只猫是 Pillow 画出来的，换毛色只是换一组 RGB；
+  仓库里的 PNG 只有文档截图和那张示例形象，没有一帧动画贴图。
 - **分层窗口而不是 `-transparentcolor`**：颜色键透明会在边缘留一圈彩边，逐像素 alpha 才干净。
 - **半透明细节走独立图层**：直接往 RGBA 上画半透明颜色是“替换”而不是“混合”，深色壁纸上会变成洞。
 - **bob 用贴图位移**：上下浮动不进精灵缓存键，缓存命中率才撑得住。
