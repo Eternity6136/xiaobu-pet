@@ -279,7 +279,8 @@ class Brain:
         # 打盹（sleep_after_seconds = 0 表示永远不睡）
         sleep_after = self.cfg.get("sleep_after_seconds", 150)
         sleep_after = 150 if sleep_after is None else sleep_after
-        if self.mode in ("idle", "walk", "happy") and not self.dragging and sleep_after > 0:
+        if (self.mode in ("idle", "walk", "happy") and not self.dragging
+                and not self.focusing and sleep_after > 0):
             if now - self.last_move_at > sleep_after:
                 self._set_mode("sleep", now)
                 el = 0.0

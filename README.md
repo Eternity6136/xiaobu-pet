@@ -43,8 +43,9 @@ xiaobu-pet
 建议先 `pip install -e .`，这样开关脚本放在桌面也能找到程序。命令行同样有：
 
 ```bash
-python -m xiaobu_pet --toggle   # 开/关（没在跑就启动）
-python -m xiaobu_pet --status   # 看看它在不在
+python -m xiaobu_pet --toggle    # 开/关（没在跑就启动）
+python -m xiaobu_pet --status    # 看看它在不在
+python -m xiaobu_pet --pomodoro  # 起来就开始一个番茄钟
 ```
 
 第一次运行会在根目录生成 `config.json`，之后所有改动都会记在里面。

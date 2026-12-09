@@ -17,7 +17,7 @@ MUTEX_NAME = "XiaoBuPet_SingleInstance"
 def build_parser():
     p = argparse.ArgumentParser(
         prog="xiaobu-pet",
-        description="一只住在桌面上的猫：透明、置顶、不挡鼠标，会跟着你、打盹、提醒喝水。")
+        description="一只住在桌面上的猫：透明、置顶、不挡鼠标；会打盹、会提醒喝水、能当番茄钟。")
     p.add_argument("-c", "--config", default=None, help="配置文件路径（默认 config.json）")
     p.add_argument("-s", "--scale", type=float, default=0.0, help="缩放 0.6~1.6，默认按屏幕自动")
     p.add_argument("-t", "--theme", default=None,
@@ -25,6 +25,7 @@ def build_parser():
     p.add_argument("--click-through", action="store_true", help="启动就完全穿透鼠标")
     p.add_argument("--no-tray", action="store_true", help="不创建托盘图标")
     p.add_argument("--skin", default=None, help="自定义形象：skins/ 里的名字，或图片路径")
+    p.add_argument("--pomodoro", action="store_true", help="启动就开一个番茄钟（时长看配置）")
     p.add_argument("--toggle", action="store_true",
                    help="开/关正在运行的小猫（没在跑就直接启动）")
     p.add_argument("--status", action="store_true", help="看看它现在有没有在跑")
@@ -86,16 +87,18 @@ def main(argv=None):
             print("小布猫已经在跑了。")
             return 1
 
-    road = os.path.join(os.path.dirname(os.path.abspath(config.default_path())), "pet.log")
+    base = os.path.dirname(os.path.abspath(config.default_path()))
     try:
-        _crash = open(road, "a", encoding="utf-8")
+        # 崩溃栈单独写一个文件：faulthandler 会一直占着句柄，混在 pet.log 里就没法清理了
+        _crash = open(os.path.join(base, "pet-crash.log"), "a", encoding="utf-8")
         faulthandler.enable(_crash, all_threads=True)
     except Exception:
         pass
 
     from .app import PetApp
     app = PetApp(cfg, cfg_path=args.config or config.default_path(),
-                 scale=args.scale, selftest=args.selftest)
+                 scale=args.scale, selftest=args.selftest,
+                 start_pomodoro=args.pomodoro)
     try:
         win32.message_loop()
     except KeyboardInterrupt:

@@ -43,7 +43,10 @@ def scan(base_dir):
 def _load_png(path):
     try:
         img = Image.open(path)
+        img.draft("RGB", (2048, 2048))     # JPEG 能直接降采样解码，手机照片不至于吃掉几百 MB
         img.load()
+        if max(img.size) > 2048:
+            img.thumbnail((2048, 2048), Image.LANCZOS)
         return img.convert("RGBA")
     except Exception:
         return None
@@ -75,6 +78,7 @@ class Skin:
         self.frames = {}
         self.cache = OrderedDict()
         self.error = None
+        self.warn = None
         self._load()
 
     def _load(self):
@@ -115,6 +119,8 @@ class Skin:
         left = CX - w // 2
         top = FEET - h
         self._box = (left + box[0], top + box[1], left + box[2], top + box[3])
+        if self.frames["idle"].getchannel("A").getextrema() == (255, 255):
+            self.warn = "这张图没有透明背景，会显示成一个方块"
 
     @property
     def ok(self):

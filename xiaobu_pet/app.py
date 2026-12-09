@@ -46,7 +46,8 @@ class PetApp:
     HEAD_UP = 88               # 头心相对落脚点的高度（scale=1）
     FALLBACK_TOGGLES = ["Ctrl+Alt+P", "Ctrl+Alt+F9", "Ctrl+Shift+Alt+P", "Ctrl+Alt+Grave"]
 
-    def __init__(self, cfg, cfg_path=None, scale=0.0, selftest=False):
+    def __init__(self, cfg, cfg_path=None, scale=0.0, selftest=False,
+                 start_pomodoro=False):
         win32.set_dpi_awareness()
         self.cfg = cfg
         self.cfg_path = cfg_path
@@ -85,7 +86,10 @@ class PetApp:
         self.skin = None
         self.skin_name = ""
         self._apply_skin(cfg.get("skin") or "", quiet=True)
-        self.brain.greet()
+        if start_pomodoro:
+            self.brain.toggle_pomodoro(time.time())
+        else:
+            self.brain.greet()
 
         self.win = win32.LayeredWindow("小布猫", self.CW, self.CH,
                                        *self._win_pos(), on_message=self._on_message,
@@ -98,6 +102,7 @@ class PetApp:
         self._setup_hotkeys()
         self._update_tip()
         self._sync_click_through()
+        self._trim_log()
         self.log("启动 v%s pid=%d scale=%.2f theme=%s tray=%s hotkeys=%s"
                  % (__import__("xiaobu_pet").__version__, os.getpid(), self.scale,
                     self.theme, tray_ok, self.hk_ok))
@@ -221,6 +226,8 @@ class PetApp:
                 if sk.ok:
                     self.skin, self.skin_name = sk, name
                     self.cfg["skin"] = name
+                    if sk.warn and not quiet:
+                        self.brain.say(sk.warn)
                 elif not quiet:
                     self.brain.say("这个形象用不了：%s" % (sk.error or "原因不明"))
                     self.log("skin failed: %s (%s)" % (path, sk.error))
@@ -272,6 +279,17 @@ class PetApp:
             config.save(disk, self.cfg_path)
         except Exception:
             self.log(traceback.format_exc())
+
+    def _trim_log(self):
+        """日志超过 256KB 就砍掉旧的，避免长期挂着越长越大。"""
+        try:
+            if os.path.getsize(self.log_path) > 262144:
+                with open(self.log_path, "r", encoding="utf-8", errors="replace") as f:
+                    tail = f.readlines()[-200:]
+                with open(self.log_path, "w", encoding="utf-8") as f:
+                    f.writelines(tail)
+        except Exception:
+            pass
 
     def log(self, msg):
         try:
@@ -502,7 +520,12 @@ class PetApp:
             self._finish_selftest()
             return
 
-        want = 25 if self.brain.mode in ("walk", "happy", "drag") else 40
+        if self.brain.mode == "sleep":
+            want = 60          # 睡着了没什么可画，省点电
+        elif self.brain.mode in ("walk", "happy", "drag"):
+            want = 25
+        else:
+            want = 40
         if want != self._timer_ms:
             self._timer_ms = want
             self.win.start_timer(want)
