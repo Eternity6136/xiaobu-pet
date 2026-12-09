@@ -9,6 +9,7 @@ venv/
 # 运行时产物
 config.json
 pet.log
+pet-crash.log
 selftest.txt
 selftest_screen.png
 *.spec
